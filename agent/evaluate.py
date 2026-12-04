@@ -8,89 +8,57 @@ import matplotlib.pyplot as plt
 from agent.agent import Agent
 import uuid
 
-class DummyAgent:
-    def __init__(self, target_file_path: Path):
-        self.target_file_path = target_file_path
-        self.job_id = f"eval_{int(time.time() * 1000)}_{target_file_path.stem}"
-
-    def run(self):
-        is_cpp = self.target_file_path.suffix == ".cpp"
-        success = True if "syntax" in self.target_file_path.name else False
-        retries = 3 if is_cpp else 1
-        latency = 4500.5 if is_cpp else 1250.2
-        efficiency = 85.5 if success else 0.0
-        rag_hit_value = True if not is_cpp else False
-
-        trajectory = [
-            {
-                "state": "READY",
-                "cycle_index": 0,
-                "timestamp_offset_ms": 10.5,
-                "duration_ms": 150.0,
-                "metadata": {"sandbox_stage": "Initialization"}
-            },
-            {
-                "state": "ACTION_SELECTED",
-                "cycle_index": 0,
-                "timestamp_offset_ms": 160.5,
-                "duration_ms": 800.0,
-                "metadata": {
-                    "estimated_prompt_tokens": 350,
-                    "estimated_output_tokens": 120,
-                    "rag_memory_hit": rag_hit_value
-                }
-            }
-        ]
-
-        payload = {
-            "job_id": self.job_id,
-            "overall_metrics": {
-                "total_execution_time_ms": latency,
-                "total_retry_cycles": retries,
-                "system_convergence_success": success,
-                "token_expenditure_efficiency": efficiency
-            },
-            "trajectory": trajectory
-        }
-
-        telemetry_dir = Path("data/telemetry")
-        telemetry_dir.mkdir(parents=True, exist_ok=True)
-        trace_path = telemetry_dir / f"trace_{self.job_id}.json"
-        with open(trace_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-
-def setup_mock_benchmarks():
-    bench_dir = Path("data/benchmarks")
-    bench_dir.mkdir(parents=True, exist_ok=True)
-
-    (bench_dir / "broken_syntax.py").write_text("def broken_function()\n    print('Missing Colon')", encoding="utf-8")
-    (bench_dir / "logical_leak.py").write_text("while True:\n    pass # Infinite Loop Error", encoding="utf-8")
-    (bench_dir / "compile_error.cpp").write_text("int main() { std::cout << 'Missing header' }", encoding="utf-8")
+# Fresh vector memory for every evaluation run. The default store
+# (data/chroma_db) is shared with the CLI/API and keeps fixes from earlier runs,
+# which would let the agent "recall" fixes for the same benchmark files.
+EVALUATION_MEMORY_ROOT = Path("data/evaluation_memory")
 
 
+def _fresh_memory_path() -> Path:
+    run_id = time.strftime("%Y%m%d-%H%M%S") + f"_{int(time.time() * 1000) % 1000:03d}"
+    path = EVALUATION_MEMORY_ROOT / f"run_{run_id}"
+    suffix = 1
+    while path.exists():
+        path = EVALUATION_MEMORY_ROOT / f"run_{run_id}_{suffix}"
+        suffix += 1
+    path.mkdir(parents=True)
+    return path
 
-def run_evaluation_suite():
+
+def run_evaluation_suite(memory_path=None):
+    """Run every benchmark through the agent and write evaluation_report.md.
+
+    memory_path: vector-memory directory for this run. By default a new, empty
+    directory under data/evaluation_memory/ is created, so the run starts with
+    no stored fixes. Memory still accumulates across files within the run.
+    """
     benchmark_dir = Path("data/benchmarks")
     scratch_dir = Path("data/evaluation_scratch")
     telemetry_dir = Path("data/telemetry")
-
-    if scratch_dir.exists():
-        shutil.rmtree(scratch_dir)
-    scratch_dir.mkdir(parents=True, exist_ok=True)
 
     benchmark_files = []
     for ext in ("*.py", "*.cpp"):
         benchmark_files.extend(benchmark_dir.glob(ext))
 
     if not benchmark_files:
-        print("[!] No benchmark assets detected. Running initial mock setup helper...")
-        setup_mock_benchmarks()
-        for ext in ("*.py", "*.cpp"):
-            benchmark_files.extend(benchmark_dir.glob(ext))
+        raise FileNotFoundError(
+            f"No benchmark programs (*.py, *.cpp) found in '{benchmark_dir}'. "
+            "Refusing to evaluate an empty or substituted benchmark set."
+        )
+
+    # Sorted so memory accumulates in the same order on every run.
+    benchmark_files.sort(key=lambda p: p.name)
+
+    if scratch_dir.exists():
+        shutil.rmtree(scratch_dir)
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    run_memory_path = Path(memory_path) if memory_path is not None else _fresh_memory_path()
 
     evaluation_records = []
 
     print(f"[*] Core initialized. Processing {len(benchmark_files)} benchmark assets across isolation layer...")
+    print(f"[*] Vector memory for this run: {run_memory_path}")
 
     for asset_path in benchmark_files:
         timestamp_token = int(time.time() * 1000)
@@ -101,7 +69,12 @@ def run_evaluation_suite():
 
         current_job_id = f"eval_{int(time.time() * 1000)}_{asset_path.stem}"
 
-        agent_instance = Agent(file_path=str(scratch_file_target), max_retries=5, job_id=current_job_id)
+        agent_instance = Agent(
+            file_path=str(scratch_file_target),
+            max_retries=5,
+            job_id=current_job_id,
+            memory_path=str(run_memory_path),
+        )
         agent_instance.run()
 
         associated_job_id = agent_instance.job_id
@@ -122,6 +95,9 @@ def run_evaluation_suite():
         total_latency = overall_metrics.get("total_execution_time_ms", 0.0)
         retry_cycles = overall_metrics.get("total_retry_cycles", 0)
         efficiency_score = overall_metrics.get("efficiency_score", 0.0)
+        total_tokens = overall_metrics.get("total_tokens", 0.0)
+        token_count_source = overall_metrics.get("token_count_source", "unknown")
+        llm_calls = overall_metrics.get("llm_calls", 0)
 
         rag_hits_count = 0
         for step in trajectory:
@@ -136,6 +112,9 @@ def run_evaluation_suite():
             "latency_ms": total_latency,
             "retry_cycles": retry_cycles,
             "efficiency_score": efficiency_score,
+            "total_tokens": total_tokens,
+            "token_count_source": token_count_source,
+            "llm_calls": llm_calls,
             "rag_hits": rag_hits_count
         })
 
@@ -165,24 +144,50 @@ def run_evaluation_suite():
     avg_cold_efficiency = sum(r["efficiency_score"] for r in rag_cold_group) / len(
         rag_cold_group) if rag_cold_group else 0.0
 
+    def _avg(values):
+        values = list(values)
+        return sum(values) / len(values) if values else 0.0
+
+    avg_retries_all = _avg(r["retry_cycles"] for r in evaluation_records)
+    avg_tokens_all = _avg(r["total_tokens"] for r in evaluation_records)
+    avg_tokens_success = _avg(r["total_tokens"] for r in evaluation_records if r["success"])
+    avg_rag_tokens = _avg(r["total_tokens"] for r in rag_active_group)
+    avg_cold_tokens = _avg(r["total_tokens"] for r in rag_cold_group)
+    token_sources = sorted({r["token_count_source"] for r in evaluation_records})
+
     report_path = Path("evaluation_report.md")
     with open(report_path, "w", encoding="utf-8") as rf:
         rf.write("# System Performance Audit Report\n\n")
+        rf.write(f"* **Benchmark programs:** {total_jobs}\n")
+        rf.write(f"* **Vector memory for this run:** `{run_memory_path}`\n")
+        rf.write(f"* **Token count source(s):** {', '.join(token_sources)}\n")
+        rf.write("* **Success criterion:** process exit code 0 (no output correctness check yet)\n\n")
+
         rf.write("## High-Level System Performance Matrices\n")
-        rf.write(f"* **Overall System Convergence Rate:** {system_convergence_rate:.2f}%\n")
+        rf.write(f"* **Overall System Convergence Rate:** {system_convergence_rate:.2f}% "
+                 f"({successful_jobs}/{total_jobs})\n")
         rf.write(f"* **Average Python Latency:** {avg_py_latency:.2f} ms\n")
-        rf.write(f"* **Average C++ Compilation/Execution Latency:** {avg_cpp_latency:.2f} ms\n\n")
+        rf.write(f"* **Average C++ Compilation/Execution Latency:** {avg_cpp_latency:.2f} ms\n")
+        rf.write(f"* **Average Retry Cycles per Job:** {avg_retries_all:.2f}\n")
+        rf.write(f"* **Average Total Tokens per Job:** {avg_tokens_all:.1f}\n")
+        rf.write(f"* **Average Total Tokens per Successful Job:** {avg_tokens_success:.1f}\n\n")
 
         rf.write("## RAG Cache Impact Summary\n")
+        rf.write("Descriptive only: the two groups contain different benchmark files, "
+                 "so differences are not a controlled measurement of the memory's effect.\n\n")
         rf.write("| Metric Dimension | Cache Hits (Active) | Cache Misses (Cold) |\n")
         rf.write("| --- | --- | --- |\n")
+        rf.write(f"| Jobs | {len(rag_active_group)} | {len(rag_cold_group)} |\n")
         rf.write(f"| Average Retry Loop Allocation | {avg_rag_retries:.2f} cycles | {avg_cold_retries:.2f} cycles |\n")
-        rf.write(f"| Token Expenditure Efficiency Score | {avg_rag_efficiency:.2f} | {avg_cold_efficiency:.2f} |\n\n")
+        rf.write(f"| Average Total Tokens per Job | {avg_rag_tokens:.1f} | {avg_cold_tokens:.1f} |\n")
+        rf.write(f"| Legacy Efficiency Score (code change per 1k estimated tokens) "
+                 f"| {avg_rag_efficiency:.2f} | {avg_cold_efficiency:.2f} |\n\n")
 
         rf.write("## Per-File Granular Performance Analytics\n")
         rf.write(
-            "| Target Asset Filename | Language | Success Status | Execution Latency | Retries | Efficiency Rank |\n")
-        rf.write("| --- | --- | --- | --- | --- | --- |\n")
+            "| Target Asset Filename | Language | Success Status | Execution Latency | Retries "
+            "| LLM Calls | Total Tokens | Token Source | Legacy Efficiency Score |\n")
+        rf.write("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
         for rec in evaluation_records:
             status_symbol = "PASS" if rec["success"] else "FAIL"
             rf.write(
@@ -191,6 +196,9 @@ def run_evaluation_suite():
                 f"| {status_symbol} "
                 f"| {rec['latency_ms']:.1f} ms "
                 f"| {rec['retry_cycles']} "
+                f"| {rec['llm_calls']} "
+                f"| {rec['total_tokens']:.0f} "
+                f"| {rec['token_count_source']} "
                 f"| {rec['efficiency_score']:.2f} |\n"
             )
 

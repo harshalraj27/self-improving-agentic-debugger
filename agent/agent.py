@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from agent import states
-from agent.llm_agent import query_debugger
-from agent.memory import DebuggingMemory
+from agent.llm_agent import query_debugger_with_usage
+from agent.memory import DEFAULT_MEMORY_PATH, DebuggingMemory
 from agent.prompts import SYSTEM_PROMPT, generate_user_prompt
 from agent.states import State, TransitionEvent
 from agent.telemetry import TelemetryTracer
@@ -16,16 +16,23 @@ from core.runners.base import ExecutionResult
 
 
 class Agent:
-    def __init__(self, file_path: str, max_retries: int = 5, job_id: str | None = None) -> None:
+    def __init__(
+        self,
+        file_path: str,
+        max_retries: int = 5,
+        job_id: str | None = None,
+        memory_path: str = DEFAULT_MEMORY_PATH,
+    ) -> None:
         self.file_path = file_path
         self.max_retries = max_retries
         self.job_id = job_id or str(uuid.uuid4())
+        self.memory_path = memory_path
 
         self.state = State.READY
         self.current_retry = 0
         self.last_run_result: ExecutionResult | None = None
 
-        self.memory = DebuggingMemory()
+        self.memory = DebuggingMemory(storage_path=memory_path)
         self.telemetry = TelemetryTracer(self.job_id)
         self.initial_code_snapshot = Path(file_path).read_text(encoding="utf-8")
 
@@ -133,7 +140,8 @@ class Agent:
 
                 case State.ACTION_SELECTED:
                     print("[ACTION_SELECTED] Querying local Ollama (qwen2.5-coder:7b)")
-                    self._raw_llm_output = query_debugger(SYSTEM_PROMPT, self._user_prompt)
+                    llm_response = query_debugger_with_usage(SYSTEM_PROMPT, self._user_prompt)
+                    self._raw_llm_output = llm_response.content
 
                     language = self._resolve_language(self.file_path)
                     has_rag_hit = False
@@ -143,7 +151,10 @@ class Agent:
                     current_metadata = {
                         "prompt": self._user_prompt,
                         "output": self._raw_llm_output,
-                        "rag_memory_hit": has_rag_hit
+                        "rag_memory_hit": has_rag_hit,
+                        # Token counts reported by Ollama; None when not reported.
+                        "prompt_tokens": llm_response.prompt_tokens,
+                        "completion_tokens": llm_response.completion_tokens,
                     }
                     self._transition(TransitionEvent.CONTINUE)
 

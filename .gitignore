@@ -26,6 +26,7 @@ Thumbs.db
 models/
 
 data/evaluation_scratch/
+data/evaluation_memory/
 data/telemetry/
 data/chroma_db/
 data/scratch/
