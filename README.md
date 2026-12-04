@@ -94,6 +94,7 @@ The agent loop transitions across a strict state graph via Python pattern matchi
 
 When a complex exception is resolved across multiple iterations, the initial `stderr` footprint is indexed alongside the working patch in a local ChromaDB persistence layer.
 
+- **Only verified fixes are stored:** a fix enters memory only when it passes hidden correctness validation (see [Benchmarking](#benchmarking)). The CLI and API have no validator yet, so they read from memory but never write to it.
 - **Semantic vectorization:** Raw text maps to a 384-dimensional dense vector using `all-MiniLM-L6-v2` (SentenceTransformers).
 - **Heuristic filter gate:** Distance lookups apply a cosine similarity threshold (≤ 0.55) to prevent false-positive context injection.
 
@@ -106,7 +107,7 @@ The platform implements an async job-polling pattern via FastAPI and Uvicorn.
 
 ### 5. Trajectory Curation & PEFT Fine-Tuning
 
-**`build_dataset.py`** — Processes raw telemetry logs, isolates successful traces, parses prompt-response pairs from `ACTION_SELECTED` frames, and compiles them into a chat-format JSONL dataset (one `{"messages": [{"role": ..., "content": ...}]}` record per line, with `system`, `user` and `assistant` turns).
+**`build_dataset.py`** — Processes raw telemetry logs, keeps only traces whose fix passed hidden validation, takes the prompt-response pair from the final `ACTION_SELECTED` frame (the call that produced the verified fix), and compiles them into a chat-format JSONL dataset (one `{"messages": [{"role": ..., "content": ...}]}` record per line, with `system`, `user` and `assistant` turns).
 
 **`fine_tune.py`** — Runs a parameter-efficient training harness targeting base models (e.g., `Qwen/Qwen2.5-Coder-1.5B`). Features `bfloat16`/`fp16` precision, gradient checkpointing, and LoRA adapters targeting attention layers (`q_proj`, `v_proj`, `k_proj`, `o_proj`).
 
@@ -120,7 +121,7 @@ I built this in five layers, each replacing a simpler approach I tried first and
 
 **Docker sandboxing.** Running LLM-generated code directly on my own machine was a non-starter — a bad patch could do anything, and I had no way to bound that risk with a plain subprocess call. I isolated execution into transient containers (`python:3.11-slim`) with the network disabled, a 128MB memory ceiling, a non-root `sandbox_user`, and read-only volume mounts. I hit a specific bug while testing this on Windows: named-pipe connections to the Docker daemon would silently drop mid-execution (`ConnectionError` / `ReadTimeout`) on longer C++ compiles, crashing the run with no usable error message. I added a wrapper that catches that specific failure mode, force-kills the container, and maps it to a clean POSIX exit code `124` (timeout) instead of an unhandled exception.
 
-**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. This is the layer I validated most carefully: token efficiency went from 0.04 on a cache miss to 0.66 on a cache hit (a 16.5x improvement), and retries on repeat exceptions dropped from ~1.25 cycles to 1.0.
+**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. This is the layer I validated most carefully: token efficiency went from 0.04 on a cache miss to 0.66 on a cache hit (a 16.5x improvement), and retries on repeat exceptions dropped from ~1.25 cycles to 1.0 (historical v1 suite results; see [Benchmarking](#benchmarking)).
 
 **Async API gateway.** I originally ran this as a blocking CLI script — one debugging session at a time, no way to exercise concurrent load. I rebuilt the entry point as a FastAPI + Uvicorn service: each submission gets its own filesystem workspace, gets queued via `BackgroundTasks`, and the client gets back an immediate `202 Accepted` tracking token instead of blocking on the full debug loop.
 
@@ -166,12 +167,27 @@ Code Change per 1k Tokens = (ΔCode Similarity / total_tokens) × 1000
 
 `evaluate.py` copies each benchmark program into a scratch directory, runs the agent on the programs one at a time (in filename order), aggregates telemetry, and compiles reports with visualization scatter plots. Each evaluation run uses a new, empty vector memory under `data/evaluation_memory/`, separate from the `data/chroma_db/` store used by the CLI and API, so fixes stored by earlier runs cannot carry over. The suite stops with an error if `data/benchmarks/` is empty.
 
-```
-[+] Automated markdown metric report compiled → evaluation_report.md
-[+] System analytics visualization rendered  → analytics_chart.png
-```
+### Benchmark suites
 
-### Sample Report (`evaluation_report.md`)
+| Suite | Where | Success criterion |
+| ----- | ----- | ----------------- |
+| **v1** (historical) | commit `1d13c25` | process exit code 0 |
+| **v2** (current) | `data/benchmarks/` (`SUITE_VERSION`) | hidden correctness validation |
+
+Results from different suites are never combined. v1 results are kept as historical numbers only.
+
+v2 revises five benchmarks so their intended behaviour can be checked (`bound_1`, `type_1`, `type_2`, `timeout_01`, `bound_4`; each states its contract in a docstring or comment) and restores the original syntax error in `py_syntax.py`. The hidden manifest `data/validation/v2/manifest.json` places each of the 18 benchmarks in one of two categories:
+
+- **Validated (11):** the agent runs with hidden validation. A fix counts only if it passes; on failure the agent sees a generic message with a category (`BEHAVIOUR_MISMATCH`, `MEMORY_ERROR`, `MISSING_ENTRY_POINT`, `VALIDATION_TIMEOUT`) and keeps debugging. Python checks call the patched functions with hidden inputs; C++ checks compile with AddressSanitizer/UBSan and compare output.
+- **Runner regression (7):** no defensible correctness specification exists (`bound_2`, `cpp_runtime`, `cpp_type_mismatch`, `py_runtime_logic`, `timeout_02`, `timeout_04`, `type_04`). The original file is run once to check the runner classifies its failure as expected. The agent's outcome on these is reported separately and is part of no rate.
+
+Expected values never enter the sandbox: each validation run mounts a fresh temporary folder holding only a copy of the candidate, and all comparisons happen on the host.
+
+Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, runner regression checks and excluded outcomes in separate sections), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
+
+### Historical Sample Report (suite v1, commit `1d13c25`, success = exit code 0)
+
+These numbers were produced by the v1 suite and the earlier evaluation code (shared persistent memory, estimated tokens, no correctness check). They are not comparable with v2 results.
 
 **High-Level Performance** *(n = 18 test scripts)*
 
@@ -221,6 +237,7 @@ agentic-debugger/
 │   ├── memory.py           # ChromaDB cosine vector space memory
 │   ├── telemetry.py        # High-precision tracer & code delta calculation
 │   ├── llm_agent.py        # Stateless Ollama client completion API wrapper
+│   ├── validation.py       # Hidden correctness validation (host-side comparison)
 │   └── evaluate.py         # Empirical benchmarking framework
 ├── core/
 │   ├── sandbox/
@@ -233,7 +250,8 @@ agentic-debugger/
 │   └── fine_tune.py        # PEFT LoRA Hugging Face training harness
 ├── tests/                  # pytest suite (no Docker or Ollama required)
 ├── data/
-│   ├── benchmarks/         # Source error asset suite (18 programs)
+│   ├── benchmarks/         # Benchmark suite v2 (18 programs + SUITE_VERSION)
+│   ├── validation/v2/      # Hidden correctness specs (never mounted into a sandbox)
 │   ├── evaluation_scratch/ # Isolated runtime temporary directories (generated)
 │   ├── evaluation_memory/  # Fresh vector memory per evaluation run (generated)
 │   ├── telemetry/          # Serialized JSON trajectory logs (generated)
@@ -241,6 +259,7 @@ agentic-debugger/
 │   └── tuning_dataset.jsonl# Instruction fine-tuning dataset (generated)
 ├── models/
 │   └── patched_qwen_lora/  # LoRA checkpoints & weights (generated)
+├── results/<suite>/        # Per-run reports, run_info.json and telemetry (generated)
 ├── requirements.txt
 ├── requirements-dev.txt    # Adds pytest and httpx for the test suite
 └── app.py                  # Async FastAPI web gateway
@@ -283,17 +302,17 @@ docker build -t agentic-sandbox:latest core/sandbox
 
 ### 2. Benchmarks
 
-The 18 benchmark programs are included in `data/benchmarks/`. The evaluation suite stops with an error if that folder is empty.
+The 18 benchmark programs of suite v2 are included in `data/benchmarks/`, and their hidden specifications in `data/validation/v2/`. The evaluation suite stops with an error if the folder is empty, if `SUITE_VERSION` is missing, or if the files and the manifest disagree.
 
 ### 3. Run the Evaluation Suite
 
-Runs the FSM across all 18 test scripts in Docker, collects metrics, and writes the charts:
+Runs the FSM across all 18 benchmarks in Docker (11 with hidden validation, 7 as runner regression checks), collects metrics, and writes the charts:
 
 ```
 python -m agent.evaluate
 ```
 
-Outputs: `evaluation_report.md` (convergence metrics) and `analytics_chart.png` (latency vs. retry boundaries).
+Outputs: `results/v2/<timestamp>_<commit>/` containing `evaluation_report.md`, `run_info.json`, `analytics_chart.png` and the run's telemetry. The latest report and chart are also copied to the repository root.
 
 ### 4. Start the Web Gateway
 
@@ -315,7 +334,7 @@ python -m train.fine_tune
 
 ### 6. Run the Tests
 
-The test suite stubs out Docker, Ollama and the embedding model, so it runs without those services:
+The test suite stubs out Docker, Ollama and the embedding model, so it runs without those services. Validation and runner tests use a local executor instead of Docker; the C++ validation tests need `g++` with AddressSanitizer support and are skipped without it:
 
 ```
 pip install -r requirements-dev.txt
