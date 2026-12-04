@@ -138,7 +138,8 @@ def test_memory_accumulates_within_a_run(workspace):
 
 def test_explicit_memory_path_is_used(workspace):
     evaluate.run_evaluation_suite(memory_path="custom/mem")
-    assert {a.memory_path for a in _FakeAgent.instances} == {"custom/mem"}
+    # Compare as paths: on Windows the same path is spelled custom\mem.
+    assert {Path(a.memory_path) for a in _FakeAgent.instances} == {Path("custom/mem")}
 
 
 def test_benchmarks_run_in_filename_order(workspace):
