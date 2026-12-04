@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,8 +53,11 @@ def test_checker_crash_before_loading_candidate_is_unavailable():
     the candidate. Before G1 this was reported as BEHAVIOUR_MISMATCH."""
 
     def corrupting_executor(host_file_path, command, timeout):
+        # Hand the corrupted input straight to the real checker process.
         bad = command[4].replace("/app/", "C:\\Users\\Harshal Raj\\Temp\\")
-        return local_executor(host_file_path, command[:4] + [bad], timeout)
+        proc = subprocess.run([sys.executable, "-I", "-c", command[3], bad], capture_output=True, text=True,
+                              timeout=timeout, cwd=str(Path(host_file_path).parent))
+        return proc.returncode, proc.stdout, proc.stderr, 1.0
 
     result = HiddenValidator(MANIFEST["bound_1.py"], executor=corrupting_executor)(str(CORRECT / "bound_1.py"))
     assert (result.passed, result.category) == (False, VALIDATION_UNAVAILABLE)

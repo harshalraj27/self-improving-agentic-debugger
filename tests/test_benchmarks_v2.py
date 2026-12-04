@@ -1,8 +1,10 @@
 """Benchmark suite v2: files, manifest, original failures, hidden-check verdicts.
 
 Validation runs through the local executor (tests/conftest.py), which has the
-same contract as the Docker wrapper but is not a sandbox. C++ checks compile
-with the real g++ AddressSanitizer/UBSan and are skipped if g++ is missing.
+same contract as the Docker wrapper but is not a sandbox. C++ cases compile
+with the real g++ AddressSanitizer/UBSan and carry the `sandbox` marker: they
+run on Linux/WSL and are reported as skipped on hosts without /bin/sh or a
+sanitizer-capable g++ (required with AGENTDBG_REQUIRE_SANDBOX_TESTS=1).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from agent.validation import (
     HiddenValidator,
     load_manifest,
 )
-from tests.conftest import HAS_GPP, local_executor, requires_gpp
+from tests.conftest import local_executor
 
 REPO = Path(__file__).resolve().parent.parent
 BENCH = REPO / "data" / "benchmarks"
@@ -38,8 +40,9 @@ def _validate(name: str, path: Path, timeout: int = 10):
     return HiddenValidator(MANIFEST[name], executor=local_executor, timeout=timeout)(str(path))
 
 
-def _needs_gpp(name: str):
-    return pytest.mark.skipif(name.endswith(".cpp") and not HAS_GPP, reason="g++ not available")
+def _params(names):
+    """C++ cases run the sandbox's shell and sanitizer commands: mark them."""
+    return [pytest.param(n, marks=pytest.mark.sandbox) if n.endswith(".cpp") else n for n in names]
 
 
 # --- suite structure -------------------------------------------------------
@@ -93,18 +96,14 @@ def test_revised_timeout_01_still_hangs():
 
 # --- hidden-check verdicts ---------------------------------------------------
 
-@pytest.mark.parametrize("name", VALIDATED)
+@pytest.mark.parametrize("name", _params(VALIDATED))
 def test_reference_fix_passes(name):
-    if name.endswith(".cpp") and not HAS_GPP:
-        pytest.skip("g++ not available")
     result = _validate(name, FIX / "correct" / name)
     assert result.passed, result.category
 
 
-@pytest.mark.parametrize("name", VALIDATED)
+@pytest.mark.parametrize("name", _params(VALIDATED))
 def test_unfixed_benchmark_fails_validation(name):
-    if name.endswith(".cpp") and not HAS_GPP:
-        pytest.skip("g++ not available")
     result = _validate(name, BENCH / name, timeout=5)
     assert not result.passed
 
@@ -137,10 +136,10 @@ WRONG = {
 }
 
 
-@pytest.mark.parametrize("filename,category", sorted(WRONG.items()))
+@pytest.mark.parametrize("filename,category", [
+    pytest.param(f, c, marks=pytest.mark.sandbox) if f.endswith(".cpp") else (f, c) for f, c in sorted(WRONG.items())
+])
 def test_wrong_fix_fails_with_expected_category(filename, category):
-    if filename.endswith(".cpp") and not HAS_GPP:
-        pytest.skip("g++ not available")
     name = filename.split("__")[0] + Path(filename).suffix
     result = _validate(name, FIX / "wrong" / filename)
     assert (result.passed, result.category) == (False, category)
@@ -151,7 +150,7 @@ def test_unfixed_timeout_01_is_a_validation_timeout():
     assert (result.passed, result.category) == (False, VALIDATION_TIMEOUT)
 
 
-@requires_gpp
+@pytest.mark.sandbox
 def test_unfixed_bound_4_is_a_memory_error_even_if_it_exits_zero():
     result = _validate("bound_4.cpp", BENCH / "bound_4.cpp")
     assert (result.passed, result.category) == (False, MEMORY_ERROR)
@@ -159,9 +158,7 @@ def test_unfixed_bound_4_is_a_memory_error_even_if_it_exits_zero():
 
 # --- runner regression set ---------------------------------------------------
 
-@pytest.mark.parametrize("name", REGRESSION)
+@pytest.mark.parametrize("name", _params(REGRESSION))
 def test_original_regression_benchmark_is_classified_as_expected(name, local_sandbox, tmp_path):
-    if name.endswith(".cpp") and not HAS_GPP:
-        pytest.skip("g++ not available")
     result = run_runner_regression(BENCH / name, MANIFEST[name]["expected_original"], tmp_path)
     assert result["passed"], result

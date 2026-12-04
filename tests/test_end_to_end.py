@@ -4,7 +4,8 @@ Real: evaluation suite, agent FSM, runners, patcher, hidden validator,
 ChromaDB memory, telemetry, report, dataset builder.
 Replaced: Docker (local executor, not a sandbox), Ollama (returns the
 reference fix for validated benchmarks, a trivial program otherwise) and the
-embedding model. Needs g++ for the C++ benchmarks.
+embedding model. Marked `sandbox`: needs /bin/sh and a sanitizer-capable g++
+(Linux/WSL).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import agent.agent as agent_module
 import agent.evaluate as evaluate
 from agent.llm_agent import LLMResponse
 from agent.validation import HiddenValidator
-from tests.conftest import local_executor, requires_gpp
+from tests.conftest import local_executor
 from train.build_dataset import compile_trajectory_dataset
 
 REPO = Path(__file__).resolve().parent.parent
@@ -39,7 +40,7 @@ def _capped_executor(host_file_path, command, timeout):
     return code, out[-4000:], err[-4000:], ms
 
 
-@requires_gpp
+@pytest.mark.sandbox
 def test_full_v2_evaluation(monkeypatch, tmp_path, fake_embedder):
     shutil.copytree(REPO / "data" / "benchmarks", tmp_path / "data" / "benchmarks")
     shutil.copytree(REPO / "data" / "validation", tmp_path / "data" / "validation")
