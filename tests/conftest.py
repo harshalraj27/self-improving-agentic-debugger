@@ -193,6 +193,25 @@ def pytest_report_header(config):
     return f"sandbox-emulating tests: {'available' if available else 'UNAVAILABLE - ' + reason} ({mode})"
 
 
+_SKIPPED_SANDBOX_TESTS = []
+
+
+def pytest_runtest_logreport(report):
+    if report.skipped and "sandbox test:" in str(report.longrepr):
+        _SKIPPED_SANDBOX_TESTS.append(report.nodeid)
+
+
+def pytest_terminal_summary(terminalreporter):
+    if not _SKIPPED_SANDBOX_TESTS:
+        return
+    _, reason = sandbox_emulation_status()
+    terminalreporter.section(f"sandbox tests skipped on this host ({len(_SKIPPED_SANDBOX_TESTS)})")
+    terminalreporter.write_line(f"reason: {reason}")
+    terminalreporter.write_line(f"run them on Linux/WSL with {REQUIRE_SANDBOX_ENV}=1")
+    for nodeid in _SKIPPED_SANDBOX_TESTS:
+        terminalreporter.write_line(f"  SKIPPED {nodeid}")
+
+
 def pytest_runtest_setup(item):
     if item.get_closest_marker("sandbox") is None:
         return
