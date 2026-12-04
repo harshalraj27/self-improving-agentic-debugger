@@ -58,6 +58,8 @@ class Agent:
         self._reached_exit_zero = False
         self._validated: bool | None = None
         self._validation_category: str | None = None
+        # Host-only reason when validation could not run; never put in a prompt.
+        self._validation_detail: str | None = None
 
     def _transition(self, event: TransitionEvent) -> None:
         self.state = states.validate_and_get_next(self.state, event)
@@ -146,6 +148,7 @@ class Agent:
                         if self.validator is not None:
                             validation = self.validator(self.file_path)
                             self._validation_category = validation.category
+                            self._validation_detail = validation.detail
                             self._validated = validation.passed
                             if not validation.passed:
                                 if validation.category in AGENT_VISIBLE_CATEGORIES:
@@ -255,6 +258,7 @@ class Agent:
                 # None: no validator (CLI/API); True/False: hidden validation verdict.
                 "validated": (self._validated is True) if self.validator is not None else None,
                 "validation_category": self._validation_category,
+                "validation_detail": self._validation_detail,
             },
         )
 

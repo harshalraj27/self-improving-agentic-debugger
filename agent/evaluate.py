@@ -156,7 +156,11 @@ def _write_report(path: Path, info: dict, validated_records: list, excluded_reco
                  f"{_pct(exit_zero, n_valid):.2f}% ({exit_zero}/{n_valid})\n")
         if unavailable:
             rf.write(f"* **WARNING: hidden validation unavailable for {unavailable} benchmark(s)** "
-                     "(infrastructure problem; those runs have no verdict).\n")
+                     "(infrastructure problem; those runs have no verdict):\n")
+            for r in validated_records:
+                if r["validation_category"] == VALIDATION_UNAVAILABLE:
+                    detail = " ".join(str(r.get("validation_detail") or "no detail recorded").split())[:300]
+                    rf.write(f"  * `{r['filename']}`: {detail}\n")
         rf.write(f"* **Average Retry Cycles per Job:** {_avg(r['retry_cycles'] for r in validated_records):.2f}\n")
         rf.write(f"* **Average Total Tokens per Job:** {_avg(r['total_tokens'] for r in validated_records):.1f}\n")
         rf.write("* **Average Total Tokens per Validated Fix:** "
@@ -366,6 +370,7 @@ def run_evaluation_suite(memory_path=None):
             "success": overall_metrics.get("success", False),
             "validated": overall_metrics.get("validated"),
             "validation_category": overall_metrics.get("validation_category"),
+            "validation_detail": overall_metrics.get("validation_detail"),
             "reached_exit_zero": overall_metrics.get("reached_exit_zero", False),
             "latency_ms": overall_metrics.get("total_execution_time_ms", 0.0),
             "retry_cycles": overall_metrics.get("total_retry_cycles", 0),

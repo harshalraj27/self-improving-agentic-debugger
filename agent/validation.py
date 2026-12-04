@@ -52,6 +52,8 @@ GENERIC_FAILURE_MESSAGE = (
 # Includes compiling C++ with sanitizers, which is slow under Docker Desktop.
 VALIDATION_TIMEOUT_S = 20
 _TIMEOUT_EXIT_CODE = 124
+_COMMAND_NOT_FOUND_EXIT_CODE = 127
+_READY_SUFFIX = "READY"
 _SANITIZER_COMPILE_FAILED_EXIT_CODE = 97
 _CONTAINER_DIR = "/app"
 DEFAULT_VALIDATION_ROOT = Path("data/validation")
@@ -99,6 +101,10 @@ def _main():
     payload = json.loads(sys.argv[1])
     del sys.argv[1:]
     nonce = payload["nonce"]
+    # The checker has started and read its input; anything that fails after
+    # this point happens while loading or calling the candidate.
+    sys.__stdout__.write("\n" + nonce + "READY\n")
+    sys.__stdout__.flush()
     out = {}
     try:
         spec = importlib.util.spec_from_file_location("candidate", payload["module"])
@@ -159,6 +165,9 @@ _SANITIZER_STARTUP_FAILURES = (
 class ValidationResult:
     passed: bool
     category: Optional[str] = None
+    # Host-only diagnostic for VALIDATION_UNAVAILABLE (why the check could not
+    # run). Recorded in traces and reports; never shown to the agent.
+    detail: Optional[str] = None
 
 
 def manifest_path(suite: str, root: Path = DEFAULT_VALIDATION_ROOT) -> Path:
@@ -217,9 +226,21 @@ def _values_equal(actual: Any, expected: Any, float_tolerance: bool) -> bool:
     return actual == expected
 
 
+def _tail(text: str, limit: int = 300) -> str:
+    return " ".join((text or "").split())[-limit:]
+
+
+def _unavailable(detail: str) -> ValidationResult:
+    return ValidationResult(False, VALIDATION_UNAVAILABLE, detail)
+
+
+def _driver_started(stdout: str, nonce: str) -> bool:
+    return any(line == nonce + _READY_SUFFIX for line in stdout.splitlines())
+
+
 def _extract_report(stdout: str, nonce: str) -> Optional[Dict[str, Any]]:
     for line in reversed(stdout.splitlines()):
-        if line.startswith(nonce):
+        if line.startswith(nonce) and line != nonce + _READY_SUFFIX:
             try:
                 report = json.loads(line[len(nonce):])
             except json.JSONDecodeError:
@@ -261,9 +282,9 @@ class HiddenValidator:
                 return self._python_stdout(candidate)
             if kind == "cpp_stdout":
                 return self._cpp_stdout(candidate)
-            return ValidationResult(False, VALIDATION_UNAVAILABLE)
-        except Exception:
-            return ValidationResult(False, VALIDATION_UNAVAILABLE)
+            return _unavailable(f"unknown validation kind {kind!r}")
+        except Exception as exc:
+            return _unavailable(f"validator error: {type(exc).__name__}: {exc}")
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -277,9 +298,13 @@ class HiddenValidator:
             "function": self._spec["function"],
             "cases": inputs,
         })
-        exit_code, stdout, _stderr, _ = self._run(candidate, ["python3", "-I", "-c", DRIVER_SOURCE, payload])
+        exit_code, stdout, stderr, _ = self._run(candidate, ["python3", "-I", "-c", DRIVER_SOURCE, payload])
         if exit_code == _TIMEOUT_EXIT_CODE:
             return ValidationResult(False, VALIDATION_TIMEOUT)
+        if not _driver_started(stdout, nonce):
+            # The checker never got as far as loading the candidate (e.g. no
+            # Python in the image, unreadable input): not the candidate's fault.
+            return _unavailable(f"checker did not start (exit code {exit_code}): {_tail(stderr)}")
 
         report = _extract_report(stdout, nonce)
         if report is None or "import_error" in report:
@@ -313,11 +338,13 @@ class HiddenValidator:
         return ValidationResult(True)
 
     def _python_stdout(self, candidate: Path) -> ValidationResult:
-        exit_code, stdout, _stderr, _ = self._run(
+        exit_code, stdout, stderr, _ = self._run(
             candidate, ["python3", "-I", f"{_CONTAINER_DIR}/{candidate.name}"]
         )
         if exit_code == _TIMEOUT_EXIT_CODE:
             return ValidationResult(False, VALIDATION_TIMEOUT)
+        if exit_code == _COMMAND_NOT_FOUND_EXIT_CODE and "not found" in stderr:
+            return _unavailable(f"python3 not available in the sandbox: {_tail(stderr)}")
         if exit_code != 0:
             return ValidationResult(False, BEHAVIOUR_MISMATCH)
         if normalize_stdout(stdout) != normalize_stdout(self._spec["expected_stdout"]):
@@ -335,9 +362,9 @@ class HiddenValidator:
         if exit_code == _SANITIZER_COMPILE_FAILED_EXIT_CODE:
             # The normal build already succeeded, so a failing sanitizer build
             # means the toolchain lacks sanitizer support.
-            return ValidationResult(False, VALIDATION_UNAVAILABLE)
+            return _unavailable(f"sanitizer build failed: {_tail(stderr)}")
         if any(marker in stderr for marker in _SANITIZER_STARTUP_FAILURES):
-            return ValidationResult(False, VALIDATION_UNAVAILABLE)
+            return _unavailable(f"sanitizer runtime failed to start: {_tail(stderr)}")
         if "Sanitizer" in stderr or "runtime error:" in stderr:
             return ValidationResult(False, MEMORY_ERROR)
         if exit_code != 0:

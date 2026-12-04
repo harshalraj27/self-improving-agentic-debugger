@@ -238,6 +238,20 @@ def test_unavailable_validation_is_flagged(workspace, monkeypatch):
     monkeypatch.setattr(_FakeAgent, "outcomes", {"a_case.cpp": (True, False, "VALIDATION_UNAVAILABLE")})
     report = _report(evaluate.run_evaluation_suite())
     assert "WARNING: hidden validation unavailable for 1 benchmark(s)" in report
+    assert "`a_case.cpp`: no detail recorded" in report
+
+
+def test_unavailable_validation_detail_is_listed(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "outcomes", {"a_case.cpp": (True, False, "VALIDATION_UNAVAILABLE")})
+    original_run = _FakeAgent.run
+
+    def run_with_detail(self):
+        self.trace_metadata["validation_detail"] = "sanitizer build failed: cannot find -lasan"
+        return original_run(self)
+
+    monkeypatch.setattr(_FakeAgent, "run", run_with_detail)
+    report = _report(evaluate.run_evaluation_suite())
+    assert "`a_case.cpp`: sanitizer build failed: cannot find -lasan" in report
 
 
 def test_results_are_stored_per_suite_with_run_info(workspace):
