@@ -98,8 +98,8 @@ async def submit_debugging_job(
         "state": State.PENDING,
         "language": lang,
         "initial_code": payload.code,
-        "patched_code": None,
-        "retry_cycles_consumed": 0,
+        "fixed_code": None,
+        "retry_cycles": 0,
         "message": "Job received and queued into background execution threads.",
     }
 
@@ -130,7 +130,7 @@ async def get_job_status(job_id: str) -> Dict[str, Any]:
         "state": job_record["state"],
         "language": job_record["language"],
         "initial_code": job_record["initial_code"],
-        "patched_code": job_record["patched_code"],
-        "retry_cycles_consumed": job_record["retry_cycles_consumed"],
+        "fixed_code": job_record["fixed_code"],
+        "retry_cycles": job_record["retry_cycles"],
         "message": job_record["message"],
     }
