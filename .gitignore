@@ -28,6 +28,7 @@ models/
 data/evaluation_scratch/
 data/telemetry/
 data/chroma_db/
+data/scratch/
 data/tuning_dataset.jsonl
 
 evaluation_report.md
