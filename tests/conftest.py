@@ -16,8 +16,13 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import shutil
+import signal
+import subprocess
 import sys
+import time
 import types
+from pathlib import Path
 
 import pytest
 
@@ -55,3 +60,57 @@ def fake_embedder(monkeypatch):
 
     monkeypatch.setattr(memory_module, "SentenceTransformer", FakeEmbedder)
     return FakeEmbedder
+
+
+HAS_GPP = shutil.which("g++") is not None
+requires_gpp = pytest.mark.skipif(not HAS_GPP, reason="g++ not available")
+
+
+def local_executor(host_file_path, command, timeout):
+    """Local stand-in for DockerSandboxWrapper.run_in_container.
+
+    Same contract: the directory containing host_file_path is the working
+    directory and appears as /app; returns (exit_code, stdout, stderr, ms);
+    a timeout returns exit code 124. Only PATH is passed to the process.
+    This is NOT a sandbox; it exists so validation and runner logic can be
+    tested without Docker.
+    """
+    mount = str(Path(host_file_path).resolve().parent)
+    cmd = [_map_app(part, mount, command) for part in command]
+    start = time.perf_counter()
+    # Own process group, so a timeout also kills grandchildren (e.g. the binary
+    # that `sh -c "g++ ... && ./a.out"` starts). Docker does this by killing
+    # the container; without it, infinite-loop benchmarks would keep running.
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=mount,
+                            env={"PATH": os.environ.get("PATH", "")}, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err, (time.perf_counter() - start) * 1000.0
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, _ = proc.communicate()
+        return 124, out or "", f"Execution exceeded timeout of {timeout}s", (time.perf_counter() - start) * 1000.0
+
+
+def _map_app(part, mount, command):
+    # The Python driver source is passed verbatim; only paths are remapped.
+    if len(command) >= 4 and command[:3] == ["python3", "-I", "-c"] and part is command[3]:
+        return part
+    return part.replace("/app", mount)
+
+
+@pytest.fixture
+def local_sandbox(monkeypatch):
+    """Route DockerSandboxWrapper (used by runners) to the local executor."""
+    from core.sandbox import docker_engine
+
+    monkeypatch.setattr(docker_engine.DockerSandboxWrapper, "__init__", lambda self: None)
+    monkeypatch.setattr(
+        docker_engine.DockerSandboxWrapper,
+        "run_in_container",
+        lambda self, host_file_path, command, timeout=5: local_executor(host_file_path, command, timeout),
+    )
+    return local_executor

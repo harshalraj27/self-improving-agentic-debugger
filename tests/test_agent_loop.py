@@ -59,13 +59,13 @@ def _trace(job_id: str) -> dict:
     return json.loads(Path(f"data/telemetry/trace_{job_id}.json").read_text(encoding="utf-8"))
 
 
-def test_agent_uses_given_memory_path_and_records_ollama_tokens(fake_runtime):
+def test_agent_uses_given_memory_path_and_records_ollama_tokens(fake_runtime, tmp_path):
     target, calls = fake_runtime
-    agent = Agent(str(target), max_retries=3, job_id="job1", memory_path="mem/run_a")
+    agent = Agent(str(target), max_retries=3, job_id="job1", memory_path=str(tmp_path / "mem/run_a"))
 
     assert agent.run() is True
-    assert agent.memory_path == "mem/run_a"
-    assert Path("mem/run_a/chroma.sqlite3").exists()
+    assert agent.memory_path == str(tmp_path / "mem/run_a")
+    assert (tmp_path / "mem/run_a/chroma.sqlite3").exists()
     assert not Path("data/chroma_db").exists()
     assert len(calls) == 1
 
@@ -84,13 +84,17 @@ def test_agent_uses_given_memory_path_and_records_ollama_tokens(fake_runtime):
 
 
 def test_fix_is_stored_only_in_the_agents_own_memory(fake_runtime, tmp_path):
+    from agent.validation import ValidationResult
+
     target, _ = fake_runtime
-    Agent(str(target), max_retries=3, job_id="job1", memory_path="mem/run_a").run()
+    # Only validated fixes are stored, so this run uses a validator that passes.
+    Agent(str(target), max_retries=3, job_id="job1", memory_path=str(tmp_path / "mem/run_a"),
+          validator=lambda path: ValidationResult(True)).run()
 
     from agent.memory import DebuggingMemory
 
-    assert DebuggingMemory("mem/run_a").query_memory(FAIL_TRACE, "python") is not None
-    assert DebuggingMemory("mem/run_b").query_memory(FAIL_TRACE, "python") is None
+    assert DebuggingMemory(str(tmp_path / "mem/run_a")).query_memory(FAIL_TRACE, "python") is not None
+    assert DebuggingMemory(str(tmp_path / "mem/run_b")).query_memory(FAIL_TRACE, "python") is None
 
 
 def test_default_memory_path_is_still_data_chroma_db(fake_runtime):

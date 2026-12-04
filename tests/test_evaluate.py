@@ -1,7 +1,10 @@
-"""Steps 4 and 6: evaluation isolation, no mock substitution, report contents.
+"""Evaluation suite: memory isolation, suite/manifest checks, separation of
+validated convergence, runner regression checks and excluded outcomes.
 
-The Agent is replaced with a fake that writes a telemetry trace, so the suite's
-own logic (file discovery, memory path, aggregation, report) runs for real.
+The Agent is replaced with a fake that writes a telemetry trace; validators and
+the runner used by regression checks are fakes too. The suite's own logic
+(discovery, manifest coverage, memory path, aggregation, report, results
+folder) runs for real.
 """
 
 from __future__ import annotations
@@ -12,59 +15,109 @@ from pathlib import Path
 import pytest
 
 import agent.evaluate as evaluate
+from core.runners.base import ExecutionResult
+
+MANIFEST = {
+    "suite": "v2",
+    "benchmarks": {
+        "a_case.cpp": {"category": "validated", "kind": "cpp_stdout", "expected_stdout": "x"},
+        "b_case.py": {"category": "validated", "kind": "python_stdout", "expected_stdout": "y"},
+        "c_case.py": {"category": "regression", "expected_original": {"stage": "Execution",
+                                                                     "stderr_contains": "ZeroDivisionError"}},
+        "d_case.py": {"category": "regression", "expected_original": {"stage": "Compilation"}},
+    },
+}
 
 
 class _FakeAgent:
-    instances: list["_FakeAgent"] = []
-    legacy_trace = False
+    instances: list = []
+    outcomes = {}              # filename -> (reached_exit_zero, validated, category)
+    trace_suite_override = None
 
-    def __init__(self, file_path, max_retries=5, job_id=None, memory_path=None):
+    def __init__(self, file_path, max_retries=5, job_id=None, memory_path=None, validator=None,
+                 trace_metadata=None):
         self.file_path = file_path
         self.job_id = job_id
         self.memory_path = memory_path
+        self.validator = validator
+        self.trace_metadata = trace_metadata or {}
         self.memory_was_empty = Path(memory_path).is_dir() and not any(Path(memory_path).iterdir())
         _FakeAgent.instances.append(self)
 
     def run(self):
-        success = not self.file_path.endswith(".cpp")
+        name = self.trace_metadata["benchmark"]
+        reached, validated, category = self.outcomes.get(name, (True, True, None))
+        if self.validator is None:
+            validated, category = None, None
+        success = validated is True if self.validator is not None else reached
         metrics = {
-            "total_execution_time_ms": 100.0,
-            "total_retry_cycles": 1,
-            "success": success,
-            "efficiency_score": 0.5,
+            "total_execution_time_ms": 100.0, "total_retry_cycles": 1, "success": success,
+            "efficiency_score": 0.5, "total_tokens": 150.0, "token_count_source": "ollama", "llm_calls": 1,
+            "reached_exit_zero": reached, "validated": validated, "validation_category": category,
+            **self.trace_metadata,
         }
-        if not self.legacy_trace:
-            metrics.update({"total_tokens": 150.0, "token_count_source": "ollama", "llm_calls": 1})
+        if self.trace_suite_override:
+            metrics["suite"] = self.trace_suite_override
         trace = {"job_id": self.job_id, "overall_metrics": metrics,
                  "trajectory": [{"state": "EVALUATED", "metadata": {"rag_memory_hit": False}}]}
         out = Path("data/telemetry")
         out.mkdir(parents=True, exist_ok=True)
         (out / f"trace_{self.job_id}.json").write_text(json.dumps(trace), encoding="utf-8")
-        # Simulate the agent storing something in its memory directory
-        # (the real DebuggingMemory creates the directory if needed).
         Path(self.memory_path).mkdir(parents=True, exist_ok=True)
         (Path(self.memory_path) / "marker").write_text("x", encoding="utf-8")
         return success
+
+
+class _FakeValidator:
+    def __init__(self, spec):
+        assert spec["category"] == "validated"
+        self.spec = spec
+
+
+class _FakeRunner:
+    observed = {"c_case.py": ("Execution", "ZeroDivisionError: division by zero"),
+                "d_case.py": ("Compilation", "SyntaxError")}
+
+    def __init__(self, path):
+        self.path = path
+
+    def execute(self):
+        original = Path(self.path).name.replace("regression_", "")
+        stage, stderr = self.observed[original]
+        return ExecutionResult(success=False, stage=stage, stdout="", stderr=stderr, runtime_ms=1.0, exit_code=1)
 
 
 @pytest.fixture
 def workspace(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(evaluate, "Agent", _FakeAgent)
+    monkeypatch.setattr(evaluate, "HiddenValidator", _FakeValidator)
+    monkeypatch.setattr(evaluate.RunnerFactory, "get_runner", staticmethod(lambda p: _FakeRunner(p)))
+    monkeypatch.setattr(evaluate, "VALIDATION_ROOT", tmp_path / "data" / "validation")
     monkeypatch.setattr(_FakeAgent, "instances", [])
-    monkeypatch.setattr(_FakeAgent, "legacy_trace", False)
+    monkeypatch.setattr(_FakeAgent, "outcomes", {})
+    monkeypatch.setattr(_FakeAgent, "trace_suite_override", None)
+
     bench = Path("data/benchmarks")
     bench.mkdir(parents=True)
-    for name in ("b_case.py", "a_case.cpp", "c_case.py"):
+    for name in MANIFEST["benchmarks"]:
         (bench / name).write_text("pass\n", encoding="utf-8")
+    (bench / "SUITE_VERSION").write_text("v2\n", encoding="utf-8")
+    hidden = Path("data/validation/v2")
+    hidden.mkdir(parents=True)
+    (hidden / "manifest.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
     return tmp_path
 
 
+def _report(results_dir) -> str:
+    return (Path(results_dir) / "evaluation_report.md").read_text(encoding="utf-8")
+
+
+# --- memory isolation (from the previous round) -------------------------------
+
 def test_each_run_starts_with_a_new_empty_memory(workspace):
     evaluate.run_evaluation_suite()
-    first_paths = {a.memory_path for a in _FakeAgent.instances}
-    assert len(first_paths) == 1
-    first = Path(first_paths.pop())
+    first = Path(_FakeAgent.instances[0].memory_path)
     assert first.parent == Path("data/evaluation_memory")
     assert _FakeAgent.instances[0].memory_was_empty
 
@@ -80,8 +133,7 @@ def test_each_run_starts_with_a_new_empty_memory(workspace):
 
 def test_memory_accumulates_within_a_run(workspace):
     evaluate.run_evaluation_suite()
-    flags = [a.memory_was_empty for a in _FakeAgent.instances]
-    assert flags == [True, False, False]
+    assert [a.memory_was_empty for a in _FakeAgent.instances] == [True, False, False, False]
 
 
 def test_explicit_memory_path_is_used(workspace):
@@ -91,16 +143,15 @@ def test_explicit_memory_path_is_used(workspace):
 
 def test_benchmarks_run_in_filename_order(workspace):
     evaluate.run_evaluation_suite()
-    names = [Path(a.file_path).name.split("_", 2)[2] for a in _FakeAgent.instances]
-    assert names == ["a_case.cpp", "b_case.py", "c_case.py"]
+    assert [a.trace_metadata["benchmark"] for a in _FakeAgent.instances] == [
+        "a_case.cpp", "b_case.py", "c_case.py", "d_case.py"]
 
 
 def test_empty_benchmark_folder_is_an_error_not_a_mock(workspace):
-    for f in Path("data/benchmarks").iterdir():
+    for f in Path("data/benchmarks").glob("*_case.*"):
         f.unlink()
     with pytest.raises(FileNotFoundError):
         evaluate.run_evaluation_suite()
-    assert list(Path("data/benchmarks").iterdir()) == []
     assert _FakeAgent.instances == []
 
 
@@ -109,21 +160,102 @@ def test_dummy_agent_and_mock_generator_are_gone():
     assert not hasattr(evaluate, "setup_mock_benchmarks")
 
 
-def test_report_includes_token_and_retry_metrics(workspace):
+# --- suite version and manifest ----------------------------------------------
+
+def test_missing_suite_version_is_an_error(workspace):
+    Path("data/benchmarks/SUITE_VERSION").unlink()
+    with pytest.raises(FileNotFoundError):
+        evaluate.run_evaluation_suite()
+
+
+def test_benchmark_without_manifest_entry_is_an_error(workspace):
+    Path("data/benchmarks/e_new.py").write_text("pass\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="e_new.py"):
+        evaluate.run_evaluation_suite()
+
+
+def test_manifest_entry_without_file_is_an_error(workspace):
+    Path("data/benchmarks/d_case.py").unlink()
+    with pytest.raises(ValueError, match="d_case.py"):
+        evaluate.run_evaluation_suite()
+
+
+def test_traces_from_another_suite_are_refused(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "trace_suite_override", "v1")
+    with pytest.raises(RuntimeError, match="must not be mixed"):
+        evaluate.run_evaluation_suite()
+
+
+# --- categories and report ----------------------------------------------------
+
+def test_validator_only_for_validated_benchmarks(workspace):
     evaluate.run_evaluation_suite()
-    report = Path("evaluation_report.md").read_text(encoding="utf-8")
+    by_name = {a.trace_metadata["benchmark"]: a for a in _FakeAgent.instances}
+    assert isinstance(by_name["a_case.cpp"].validator, _FakeValidator)
+    assert isinstance(by_name["b_case.py"].validator, _FakeValidator)
+    assert by_name["c_case.py"].validator is None
+    assert by_name["d_case.py"].validator is None
+    for agent in _FakeAgent.instances:
+        assert agent.trace_metadata["suite"] == "v2"
+        assert agent.trace_metadata["category"] == MANIFEST["benchmarks"][agent.trace_metadata["benchmark"]]["category"]
 
-    assert "Overall System Convergence Rate:** 66.67% (2/3)" in report
-    assert "Average Retry Cycles per Job:** 1.00" in report
-    assert "Average Total Tokens per Job:** 150.0" in report
-    assert "Token count source(s):** ollama" in report
-    assert "data/evaluation_memory/run_" in report
-    assert "Legacy Efficiency Score" in report
-    assert "Descriptive only" in report
+
+def test_report_separates_validated_regression_and_excluded(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "outcomes", {
+        "a_case.cpp": (True, True, None),
+        "b_case.py": (True, False, "BEHAVIOUR_MISMATCH"),   # exit 0 but wrong
+        "c_case.py": (True, None, None),
+        "d_case.py": (False, None, None),
+    })
+    report = _report(evaluate.run_evaluation_suite())
+
+    validated, rest = report.split("## 2. Runner Regression Checks", 1)
+    regression, excluded = rest.split("## 3. Excluded Benchmarks", 1)
+
+    assert "Validated Convergence Rate:** 50.00% (1/2)" in validated
+    assert "Reached exit code 0 (not validated, same 2 benchmarks):** 100.00% (2/2)" in validated
+    assert "| b_case.py | PY | FAIL | BEHAVIOUR_MISMATCH | yes |" in validated
+    assert "c_case.py" not in validated and "d_case.py" not in validated
+
+    assert "**Passed:** 2/2" in regression
+    assert "| c_case.py | Execution | ZeroDivisionError | Execution | 1 | PASS |" in regression
+    assert "a_case.cpp" not in regression
+
+    assert "| c_case.py | yes |" in excluded
+    assert "| d_case.py | no |" in excluded
+    assert "a_case.cpp" not in excluded
+    assert "Historical v1 results" in report
 
 
-def test_traces_from_older_versions_still_aggregate(workspace, monkeypatch):
-    monkeypatch.setattr(_FakeAgent, "legacy_trace", True)
-    evaluate.run_evaluation_suite()
-    report = Path("evaluation_report.md").read_text(encoding="utf-8")
-    assert "Token count source(s):** unknown" in report
+def test_regression_check_fails_on_wrong_classification(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeRunner, "observed", {"c_case.py": ("Execution", "ValueError"),
+                                                  "d_case.py": ("Execution", "boom")})
+    report = _report(evaluate.run_evaluation_suite())
+    assert "**Passed:** 0/2" in report
+
+
+def test_unavailable_validation_is_flagged(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "outcomes", {"a_case.cpp": (True, False, "VALIDATION_UNAVAILABLE")})
+    report = _report(evaluate.run_evaluation_suite())
+    assert "WARNING: hidden validation unavailable for 1 benchmark(s)" in report
+
+
+def test_results_are_stored_per_suite_with_run_info(workspace):
+    results_dir = Path(evaluate.run_evaluation_suite())
+    assert results_dir.parent == Path("results/v2")
+    assert (results_dir / "evaluation_report.md").is_file()
+    assert Path("evaluation_report.md").read_text() == (results_dir / "evaluation_report.md").read_text()
+    assert len(list((results_dir / "telemetry").glob("trace_*.json"))) == 4
+
+    info = json.loads((results_dir / "run_info.json").read_text())
+    assert info["suite"] == "v2"
+    assert len(info["suite_hash"]) == 64 and len(info["manifest_hash"]) == 64
+    assert info["counts"] == {"validated_benchmarks": 2, "regression_benchmarks": 2,
+                              "validated_fixes": 2, "regression_checks_passed": 2}
+    assert len(info["regression_checks"]) == 2
+
+
+def test_two_runs_get_separate_results_folders(workspace):
+    first = evaluate.run_evaluation_suite()
+    second = evaluate.run_evaluation_suite()
+    assert first != second and Path(first).is_dir() and Path(second).is_dir()
