@@ -168,9 +168,18 @@ class TelemetryTracer:
         }
         return payload
 
-    def finalize_trace(self, success: bool, initial_code: str, final_code: str) -> Path:
+    def finalize_trace(
+        self,
+        success: bool,
+        initial_code: str,
+        final_code: str,
+        extra_metrics: Optional[Dict[str, Any]] = None,
+    ) -> Path:
         total_tokens, delta_code_similarity = self._calculate_metrics_and_deltas(initial_code, final_code)
         document_payload = self._build_payload(success, total_tokens, delta_code_similarity)
+        if extra_metrics:
+            # e.g. suite, benchmark, category, validated, validation_category
+            document_payload["overall_metrics"].update(extra_metrics)
 
         base_dir = Path("data/telemetry")
         base_dir.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Optional
 
 from agent import states
 from agent.llm_agent import query_debugger_with_usage
@@ -10,9 +10,17 @@ from agent.memory import DEFAULT_MEMORY_PATH, DebuggingMemory
 from agent.prompts import SYSTEM_PROMPT, generate_user_prompt
 from agent.states import State, TransitionEvent
 from agent.telemetry import TelemetryTracer
+from agent.validation import (
+    AGENT_VISIBLE_CATEGORIES,
+    GENERIC_FAILURE_MESSAGE,
+    ValidationResult,
+)
 from core.factory import RunnerFactory
 from core.patcher import apply_patch
 from core.runners.base import ExecutionResult
+
+
+VALIDATION_STAGE = "Validation"
 
 
 class Agent:
@@ -22,11 +30,17 @@ class Agent:
         max_retries: int = 5,
         job_id: str | None = None,
         memory_path: str = DEFAULT_MEMORY_PATH,
+        validator: Optional[Callable[[str], ValidationResult]] = None,
+        trace_metadata: Optional[dict[str, Any]] = None,
     ) -> None:
         self.file_path = file_path
         self.max_retries = max_retries
         self.job_id = job_id or str(uuid.uuid4())
         self.memory_path = memory_path
+        # Hidden correctness check (evaluation only). Without it, a run can
+        # still succeed on exit code 0, but its fix is never stored in memory.
+        self.validator = validator
+        self.trace_metadata = dict(trace_metadata or {})
 
         self.state = State.READY
         self.current_retry = 0
@@ -40,6 +54,10 @@ class Agent:
         self._raw_llm_output = ""
         self._terminated_successfully = False
         self._initial_error_trace: str | None = None
+        self._initial_failure_is_validation = False
+        self._reached_exit_zero = False
+        self._validated: bool | None = None
+        self._validation_category: str | None = None
 
     def _transition(self, event: TransitionEvent) -> None:
         self.state = states.validate_and_get_next(self.state, event)
@@ -53,6 +71,38 @@ class Agent:
             if lines and ":" in lines[-1]:
                 return lines[-1].split(":", 1)[0].strip()
         return None
+
+    @staticmethod
+    def _validation_failure_result(source: ExecutionResult, category: str) -> ExecutionResult:
+        # Only a generic message reaches the prompt: no hidden inputs, expected
+        # values, counts or exception text.
+        return ExecutionResult(
+            success=False,
+            stage=VALIDATION_STAGE,
+            stdout="",
+            stderr=GENERIC_FAILURE_MESSAGE.format(category=category),
+            runtime_ms=source.runtime_ms,
+            exit_code=source.exit_code,
+            error=f"ValidationError: {category}",
+        )
+
+    def _may_store_fix(self) -> bool:
+        # Only verified fixes enter persistent memory: a validator must have
+        # passed, and the memory key must be a real failure trace (not the
+        # generic validation message).
+        return (
+            self.validator is not None
+            and self._validated is True
+            and self.current_retry > 0
+            and self._initial_error_trace is not None
+            and not self._initial_failure_is_validation
+        )
+
+    def _query_memory(self, result: ExecutionResult | None, language: str) -> Optional[dict[str, str]]:
+        # A generic validation message carries no information to retrieve on.
+        if result is None or not result.stderr or result.stage == VALIDATION_STAGE:
+            return None
+        return self.memory.query_memory(result.stderr, language)
 
     @staticmethod
     def _resolve_language(file_path: str) -> str:
@@ -89,6 +139,22 @@ class Agent:
                         continue
 
                     result = self.last_run_result
+                    validation_unavailable = False
+
+                    if result.success:
+                        self._reached_exit_zero = True
+                        if self.validator is not None:
+                            validation = self.validator(self.file_path)
+                            self._validation_category = validation.category
+                            self._validated = validation.passed
+                            if not validation.passed:
+                                if validation.category in AGENT_VISIBLE_CATEGORIES:
+                                    result = self._validation_failure_result(result, validation.category)
+                                    self.last_run_result = result
+                                else:
+                                    validation_unavailable = True
+                                    result = self._validation_failure_result(result, str(validation.category))
+
                     error_type = self._extract_error_type(result)
 
                     if result.success:
@@ -101,10 +167,14 @@ class Agent:
                         "success": result.success,
                         "exit_code": result.exit_code,
                         "error_type": error_type,
+                        "validation_category": self._validation_category if result.stage == VALIDATION_STAGE else None,
                     }
 
-                    if result.success:
-                        if self.current_retry > 0 and self._initial_error_trace is not None:
+                    if validation_unavailable:
+                        print("[OBSERVED] Hidden validation unavailable — halting without a verdict")
+                        self._transition(TransitionEvent.HALT)
+                    elif result.success:
+                        if self._may_store_fix():
                             language = self._resolve_language(self.file_path)
                             patched_source = Path(self.file_path).read_text(encoding="utf-8")
                             self.memory.add_experience(self._initial_error_trace, language, patched_source)
@@ -116,6 +186,7 @@ class Agent:
                     else:
                         if self._initial_error_trace is None:
                             self._initial_error_trace = result.stderr
+                            self._initial_failure_is_validation = result.stage == VALIDATION_STAGE
                         self._transition(TransitionEvent.CONTINUE)
 
                 case State.EVALUATED:
@@ -125,7 +196,7 @@ class Agent:
 
                     source_code = Path(self.file_path).read_text(encoding="utf-8")
                     language = self._resolve_language(self.file_path)
-                    past_fix = self.memory.query_memory(self.last_run_result.stderr, language)
+                    past_fix = self._query_memory(self.last_run_result, language)
 
                     has_rag_hit = bool(past_fix)
                     current_metadata = {"rag_memory_hit": has_rag_hit}
@@ -144,9 +215,7 @@ class Agent:
                     self._raw_llm_output = llm_response.content
 
                     language = self._resolve_language(self.file_path)
-                    has_rag_hit = False
-                    if self.last_run_result and self.last_run_result.stderr:
-                        has_rag_hit = bool(self.memory.query_memory(self.last_run_result.stderr, language))
+                    has_rag_hit = bool(self._query_memory(self.last_run_result, language))
 
                     current_metadata = {
                         "prompt": self._user_prompt,
@@ -176,6 +245,17 @@ class Agent:
             self.telemetry.stop_state_capture(current_metadata)
 
         final_code = Path(self.file_path).read_text(encoding="utf-8")
-        self.telemetry.finalize_trace(self._terminated_successfully, self.initial_code_snapshot, final_code)
+        self.telemetry.finalize_trace(
+            self._terminated_successfully,
+            self.initial_code_snapshot,
+            final_code,
+            extra_metrics={
+                **self.trace_metadata,
+                "reached_exit_zero": self._reached_exit_zero,
+                # None: no validator (CLI/API); True/False: hidden validation verdict.
+                "validated": (self._validated is True) if self.validator is not None else None,
+                "validation_category": self._validation_category,
+            },
+        )
 
         return self._terminated_successfully

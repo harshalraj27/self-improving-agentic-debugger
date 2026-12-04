@@ -30,30 +30,33 @@ def compile_trajectory_dataset(telemetry_dir: str = "data/telemetry",
             continue
 
         metrics = trace_data.get("overall_metrics", {})
-        if not metrics.get("success", False):
+        # Only fixes verified by hidden validation are used for training.
+        # Traces without a verdict (CLI/API runs, older traces) are skipped.
+        if metrics.get("success") is not True or metrics.get("validated") is not True:
             continue
 
         trajectory = trace_data.get("trajectory", [])
+        action_steps = [step for step in trajectory if step.get("state") == "ACTION_SELECTED"]
+        if not action_steps:
+            continue
 
-        for step in trajectory:
-            if step.get("state") != "ACTION_SELECTED":
-                continue
+        # Only the final LLM call produced the verified fix; earlier calls
+        # produced patches that failed.
+        metadata = action_steps[-1].get("metadata", {})
+        user_prompt = metadata.get("prompt")
+        model_output = metadata.get("output")
 
-            metadata = step.get("metadata", {})
-            user_prompt = metadata.get("prompt")
-            model_output = metadata.get("output")
+        if not user_prompt or not model_output:
+            continue
 
-            if not user_prompt or not model_output:
-                continue
-
-            record = {
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_prompt},
-                    {"role": "assistant", "content": model_output}
-                ]
-            }
-            dataset_records.append(record)
+        record = {
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+                {"role": "assistant", "content": model_output}
+            ]
+        }
+        dataset_records.append(record)
 
     if not dataset_records:
         print("[!] No successful evaluation trajectory records matched fine-tuning criteria.")
