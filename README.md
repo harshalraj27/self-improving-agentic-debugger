@@ -23,7 +23,7 @@ The system separates its **Control Plane** (state management and orchestration) 
 ```
                            [ EVALUATION SUITE ]
                                     │
-                Spawns multiple parallel test instances
+                 Runs each benchmark program in turn
                                     │
                                     ▼
 ┌───────────────────────────────────────────────────────────────────┐
@@ -57,7 +57,7 @@ The system separates its **Control Plane** (state management and orchestration) 
 | Compute  | Isolation Sandbox         | Abstracts language runtimes through a unified factory runner. All compilation and execution cycles run inside temporary, unprivileged Docker containers.                                |
 | Memory   | Vector RAG Core           | Indexes successful multi-step trajectory repairs into a vector space, surfacing past solutions to inform current debugging passes.                                                      |
 | Data     | Telemetry Tracer          | Profiles state execution intervals, code mutation magnitude, and token expenditure per job.                                                                                             |
-| Learning | Dataset & Tuning Pipeline | Curates successful multi-turn trajectory logs into ShareGPT format and runs parameter-efficient optimization via low-rank adapters.                                                     |
+| Learning | Dataset & Tuning Pipeline | Curates successful multi-turn trajectory logs into chat-format (`messages`) JSONL and runs parameter-efficient optimization via low-rank adapters.                                        |
 
 ---
 
@@ -106,9 +106,9 @@ The platform implements an async job-polling pattern via FastAPI and Uvicorn.
 
 ### 5. Trajectory Curation & PEFT Fine-Tuning
 
-**`build_dataset.py`** — Processes raw telemetry logs, isolates successful traces, parses prompt-response pairs from `ACTION_SELECTED` frames, and compiles them into a ShareGPT JSONL dataset.
+**`build_dataset.py`** — Processes raw telemetry logs, isolates successful traces, parses prompt-response pairs from `ACTION_SELECTED` frames, and compiles them into a chat-format JSONL dataset (one `{"messages": [{"role": ..., "content": ...}]}` record per line, with `system`, `user` and `assistant` turns).
 
-**`finetune.py`** — Runs a parameter-efficient training harness targeting base models (e.g., `Qwen/Qwen2.5-Coder-1.5B`). Features `bfloat16`/`fp16` precision, gradient checkpointing, and LoRA adapters targeting attention layers (`q_proj`, `v_proj`, `k_proj`, `o_proj`).
+**`fine_tune.py`** — Runs a parameter-efficient training harness targeting base models (e.g., `Qwen/Qwen2.5-Coder-1.5B`). Features `bfloat16`/`fp16` precision, gradient checkpointing, and LoRA adapters targeting attention layers (`q_proj`, `v_proj`, `k_proj`, `o_proj`).
 
 ---
 
@@ -126,7 +126,7 @@ I built this in five layers, each replacing a simpler approach I tried first and
 
 **Telemetry.** Early on I was eyeballing print statements to judge whether a run was making progress, which made it impossible to compare runs systematically or spot which exception types were expensive. `agent/telemetry.py` now tracks per-job latency, code mutation magnitude (sequence similarity between the input and patched code, via `difflib.SequenceMatcher`), and the token efficiency score described above — this is what the evaluation suite aggregates into `evaluation_report.md`.
 
-**Fine-tuning pipeline.** Once enough successful trajectories were logged, I built `train/build_dataset.py` to convert them into ShareGPT-format JSONL, and `train/finetune.py` to run LoRA fine-tuning on `Qwen2.5-Coder-1.5B` (targeting `q_proj`/`v_proj`/`k_proj`/`o_proj`, with bf16/fp16 precision and gradient checkpointing) so it stays runnable on a single consumer GPU.
+**Fine-tuning pipeline.** Once enough successful trajectories were logged, I built `train/build_dataset.py` to convert them into chat-format (`messages`) JSONL, and `train/fine_tune.py` to run LoRA fine-tuning on `Qwen2.5-Coder-1.5B` (targeting `q_proj`/`v_proj`/`k_proj`/`o_proj`, with bf16/fp16 precision and gradient checkpointing) so it stays runnable on a single consumer GPU.
 
 ---
 
@@ -140,23 +140,31 @@ The tracer layer (`agent/telemetry.py`) records execution graphs per job.
 ΔCode Similarity = 1.0 - SequenceMatcher(initial_code, patched_code).ratio()
 ```
 
-**Token Expenditure Estimate** — Character-to-token heuristic for local offline endpoint usage:
+**Token Counts** — For each LLM call, the agent records the prompt and completion token counts reported by Ollama (`prompt_eval_count`, `eval_count`). Per job, the tracer reports `prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_calls` and `token_count_source` (`ollama`, `estimated`, `mixed` or `none`). Where Ollama does not report a count, that field falls back to the character heuristic below. Ollama's prompt count covers the tokens it actually evaluated, so prompt-prefix caching can make it lower than the full prompt length.
+
+**Token Expenditure Estimate** — Character-to-token heuristic, used for the legacy score and as the fallback above:
 
 ```
 Estimated Tokens = len(string) / 4
 ```
 
-**Token Expenditure Efficiency Score** — Combined resource optimization weight:
+**Legacy Efficiency Score** (`efficiency_score`, reported in earlier versions as the "Token Expenditure Efficiency Score") — unchanged formula, kept so new runs stay comparable with earlier ones. It measures how much the code changed per estimated token, not how many tokens were saved:
 
 ```
-Efficiency Score = (ΔCode Similarity / Total Tokens Expended) × 1000
+Efficiency Score = (ΔCode Similarity / Estimated Tokens) × 1000
+```
+
+**Code Change per 1k Tokens** (`code_change_per_1k_tokens`) — the same ratio computed with the recorded token counts:
+
+```
+Code Change per 1k Tokens = (ΔCode Similarity / total_tokens) × 1000
 ```
 
 ---
 
 ## Benchmarking
 
-`evaluate.py` duplicates target code assets into isolated execution spaces, schedules parallel evaluation runs, aggregates telemetry, and compiles reports with visualization scatter plots.
+`evaluate.py` copies each benchmark program into a scratch directory, runs the agent on the programs one at a time (in filename order), aggregates telemetry, and compiles reports with visualization scatter plots. Each evaluation run uses a new, empty vector memory under `data/evaluation_memory/`, separate from the `data/chroma_db/` store used by the CLI and API, so fixes stored by earlier runs cannot carry over. The suite stops with an error if `data/benchmarks/` is empty.
 
 ```
 [+] Automated markdown metric report compiled → evaluation_report.md
@@ -221,16 +229,20 @@ agentic-debugger/
 │   ├── runners/            # Decoupled language runners (python_runner.py / cpp_runner.py)
 │   └── patcher.py          # Regex fenced markdown parsing & file overwriter
 ├── train/
-│   ├── build_dataset.py    # Trajectory filtering & ShareGPT JSONL compiler
-│   └── finetune.py         # PEFT LoRA Hugging Face training harness
+│   ├── build_dataset.py    # Trajectory filtering & chat-format JSONL compiler
+│   └── fine_tune.py        # PEFT LoRA Hugging Face training harness
+├── tests/                  # pytest suite (no Docker or Ollama required)
 ├── data/
-│   ├── benchmarks/         # Source error asset suite
-│   ├── evaluation_scratch/ # Isolated runtime temporary directories
-│   ├── telemetry/          # Serialized JSON trajectory logs
-│   ├── chroma_db/          # Persistent local vector storage
-│   └── tuning_dataset.jsonl# Instruction fine-tuning dataset
+│   ├── benchmarks/         # Source error asset suite (18 programs)
+│   ├── evaluation_scratch/ # Isolated runtime temporary directories (generated)
+│   ├── evaluation_memory/  # Fresh vector memory per evaluation run (generated)
+│   ├── telemetry/          # Serialized JSON trajectory logs (generated)
+│   ├── chroma_db/          # Persistent vector storage for CLI/API (generated)
+│   └── tuning_dataset.jsonl# Instruction fine-tuning dataset (generated)
 ├── models/
-│   └── patched_qwen_lora/  # LoRA checkpoints & weights
+│   └── patched_qwen_lora/  # LoRA checkpoints & weights (generated)
+├── requirements.txt
+├── requirements-dev.txt    # Adds pytest and httpx for the test suite
 └── app.py                  # Async FastAPI web gateway
 ```
 
@@ -263,13 +275,15 @@ Pull the inference model:
 ollama pull qwen2.5-coder:7b
 ```
 
-### 2. Seed the Benchmarks
-
-If `data/benchmarks/` is empty:
+Build the sandbox image the Docker runner expects (`agentic-sandbox:latest`):
 
 ```
-python generate_benchmarks.py
+docker build -t agentic-sandbox:latest core/sandbox
 ```
+
+### 2. Benchmarks
+
+The 18 benchmark programs are included in `data/benchmarks/`. The evaluation suite stops with an error if that folder is empty.
 
 ### 3. Run the Evaluation Suite
 
@@ -296,5 +310,14 @@ Swagger UI at `http://127.0.0.1:8000/docs`.
 python -m train.build_dataset
 
 # Run LoRA fine-tuning
-python -m train.finetune
+python -m train.fine_tune
+```
+
+### 6. Run the Tests
+
+The test suite stubs out Docker, Ollama and the embedding model, so it runs without those services:
+
+```
+pip install -r requirements-dev.txt
+python -m pytest
 ```
