@@ -55,6 +55,7 @@ _TIMEOUT_EXIT_CODE = 124
 _COMMAND_NOT_FOUND_EXIT_CODE = 127
 _READY_SUFFIX = "READY"
 _SANITIZER_COMPILE_FAILED_EXIT_CODE = 97
+_CANDIDATE_DOES_NOT_COMPILE_EXIT_CODE = 98
 _CONTAINER_DIR = "/app"
 DEFAULT_VALIDATION_ROOT = Path("data/validation")
 
@@ -144,10 +145,13 @@ def _main():
 _main()
 '''
 
+# If the sanitizer build fails, a plain syntax check decides whose fault it
+# is: the candidate does not compile ({candidate_invalid}) or the toolchain
+# lacks sanitizer support ({compile_failed}).
 _CPP_COMMAND = (
     "g++ -w -fsanitize=address,undefined -fno-omit-frame-pointer "
     "-o /tmp/validation_exec {source} "
-    "|| exit {compile_failed}; "
+    "|| {{ g++ -w -fsyntax-only {source} || exit {candidate_invalid}; exit {compile_failed}; }}; "
     "ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 "
     "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=0 "
     "/tmp/validation_exec"
@@ -355,13 +359,16 @@ class HiddenValidator:
         shell = _CPP_COMMAND.format(
             source=f"{_CONTAINER_DIR}/{candidate.name}",
             compile_failed=_SANITIZER_COMPILE_FAILED_EXIT_CODE,
+            candidate_invalid=_CANDIDATE_DOES_NOT_COMPILE_EXIT_CODE,
         )
         exit_code, stdout, stderr, _ = self._run(candidate, ["/bin/sh", "-c", shell])
         if exit_code == _TIMEOUT_EXIT_CODE:
             return ValidationResult(False, VALIDATION_TIMEOUT)
+        if exit_code == _CANDIDATE_DOES_NOT_COMPILE_EXIT_CODE:
+            return ValidationResult(False, BEHAVIOUR_MISMATCH)
         if exit_code == _SANITIZER_COMPILE_FAILED_EXIT_CODE:
-            # The normal build already succeeded, so a failing sanitizer build
-            # means the toolchain lacks sanitizer support.
+            # The candidate compiles, but not with sanitizers: the toolchain
+            # lacks sanitizer support.
             return _unavailable(f"sanitizer build failed: {_tail(stderr)}")
         if any(marker in stderr for marker in _SANITIZER_STARTUP_FAILURES):
             return _unavailable(f"sanitizer runtime failed to start: {_tail(stderr)}")

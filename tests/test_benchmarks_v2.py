@@ -22,6 +22,7 @@ from agent.validation import (
     MEMORY_ERROR,
     MISSING_ENTRY_POINT,
     VALIDATION_TIMEOUT,
+    VALIDATION_UNAVAILABLE,
     HiddenValidator,
     load_manifest,
 )
@@ -106,6 +107,9 @@ def test_reference_fix_passes(name):
 def test_unfixed_benchmark_fails_validation(name):
     result = _validate(name, BENCH / name, timeout=5)
     assert not result.passed
+    # It must fail for a real reason: an unavailable validator is not evidence
+    # that the unfixed program is wrong (this passed vacuously on Windows).
+    assert result.category != VALIDATION_UNAVAILABLE, result.detail
 
 
 WRONG = {

@@ -138,3 +138,18 @@ def test_detail_goes_to_the_trace_but_never_to_the_prompt(monkeypatch, tmp_path,
     metrics = json.loads(trace)["overall_metrics"]
     assert metrics["validation_detail"] == secret
     assert secret not in json.dumps(json.loads(trace)["trajectory"])
+
+
+def test_candidate_that_does_not_compile_is_its_fault():
+    # Exit 98: sanitizer build failed AND a plain syntax check failed.
+    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=_fixed(98, "", "error: expected '}'"))(
+        str(CORRECT / "cpp_syntax.cpp"))
+    assert (result.passed, result.category, result.detail) == (False, BEHAVIOUR_MISMATCH, None)
+
+
+@pytest.mark.sandbox
+def test_real_compile_error_is_not_reported_as_missing_sanitizers(tmp_path):
+    broken = tmp_path / "broken.cpp"
+    broken.write_text("int main() {\n    return 0;\n", encoding="utf-8")
+    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=local_executor)(str(broken))
+    assert (result.passed, result.category) == (False, BEHAVIOUR_MISMATCH)
