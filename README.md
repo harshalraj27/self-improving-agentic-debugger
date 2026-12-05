@@ -190,6 +190,21 @@ On failure the agent sees only a generic message with a category (`BEHAVIOUR_MIS
 
 Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, runner regression checks and excluded outcomes in separate sections), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
 
+### Results: suite v3 (commit `935affb`, run of 2026-12-05)
+
+One run on WSL2 + Docker with `qwen2.5-coder:7b` (Q4_K_M) via Ollama, temperature 0, up to 5 repair attempts per task, fresh vector memory. A task counts as fixed only if the patched program passes the task's full hidden test set.
+
+| | Fixed (hidden tests pass) | Reached exit code 0 |
+| --- | --- | --- |
+| Python | 17/20 (85%) | 17/20 |
+| C++ | 13/20 (65%) | 14/20 |
+| **Total** | **30/40 (75.0%)** | 31/40 (77.5%) |
+
+- 29 of the 30 fixes came from the first patch (`filter_by_prefix` took two); average 2.02 repair cycles and 2,194 tokens per task (prompt + completion, as reported by Ollama).
+- 9 tasks never passed their visible example test within 5 attempts (Python: `odd_count`, `maximum`, `cycpattern_check`; C++: `prime_fib`, `is_multiply_prime`, `is_happy`, `get_row`, `f`, `fix_spaces`).
+- `is_bored` (C++) reached exit code 0 on every attempt but never passed hidden validation. `is_equal_to_sum_even`, whose visible example misses the bug, was fixed from the generic validation feedback alone.
+- **Not comparable** with published HumanEvalFix scores (usually a single attempt without execution feedback) or with the v1/v2 numbers. HumanEval is likely in the model's training data, so results on unseen code may be lower. This run did not show a benefit from the vector memory (cache hits averaged 2.09 cycles vs 1.67 for misses, on different tasks); the cache-hit/miss split in the report is descriptive only.
+
 ### Historical Sample Report (suite v1, commit `1d13c25`, success = exit code 0)
 
 These numbers were produced by the v1 suite and the earlier evaluation code (shared persistent memory, estimated tokens, no correctness check). They are not comparable with v2 or v3 results.
