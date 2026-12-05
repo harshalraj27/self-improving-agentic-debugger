@@ -79,7 +79,8 @@ def test_full_v2_evaluation(monkeypatch, tmp_path, fake_embedder):
     report = (results_dir / "evaluation_report.md").read_text()
 
     assert info["counts"] == {"validated_benchmarks": 11, "regression_benchmarks": 7,
-                              "validated_fixes": 11, "regression_checks_passed": 7}
+                              "validated_fixes": 11, "regression_checks_passed": 7,
+                              "infrastructure_failures": 0}
     assert "Validated Convergence Rate:** 100.00% (11/11)" in report
     assert "**Passed:** 7/7" in report
 

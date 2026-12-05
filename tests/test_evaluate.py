@@ -32,6 +32,7 @@ MANIFEST = {
 class _FakeAgent:
     instances: list = []
     outcomes = {}              # filename -> (reached_exit_zero, validated, category)
+    raises = {}                # filename -> exception raised by run()
     trace_suite_override = None
 
     def __init__(self, file_path, max_retries=5, job_id=None, memory_path=None, validator=None,
@@ -46,6 +47,8 @@ class _FakeAgent:
 
     def run(self):
         name = self.trace_metadata["benchmark"]
+        if name in self.raises:
+            raise self.raises[name]
         reached, validated, category = self.outcomes.get(name, (True, True, None))
         if self.validator is None:
             validated, category = None, None
@@ -96,6 +99,7 @@ def workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(evaluate, "VALIDATION_ROOT", tmp_path / "data" / "validation")
     monkeypatch.setattr(_FakeAgent, "instances", [])
     monkeypatch.setattr(_FakeAgent, "outcomes", {})
+    monkeypatch.setattr(_FakeAgent, "raises", {})
     monkeypatch.setattr(_FakeAgent, "trace_suite_override", None)
 
     bench = Path("data/benchmarks")
@@ -266,7 +270,9 @@ def test_results_are_stored_per_suite_with_run_info(workspace):
     assert info["suite"] == "v2"
     assert len(info["suite_hash"]) == 64 and len(info["manifest_hash"]) == 64
     assert info["counts"] == {"validated_benchmarks": 2, "regression_benchmarks": 2,
-                              "validated_fixes": 2, "regression_checks_passed": 2}
+                              "validated_fixes": 2, "regression_checks_passed": 2,
+                              "infrastructure_failures": 0}
+    assert info["infrastructure_failures"] == []
     assert len(info["regression_checks"]) == 2
 
 
@@ -274,3 +280,97 @@ def test_two_runs_get_separate_results_folders(workspace):
     first = evaluate.run_evaluation_suite()
     second = evaluate.run_evaluation_suite()
     assert first != second and Path(first).is_dir() and Path(second).is_dir()
+
+
+# --- infrastructure failures (first v2 evaluation regression) -----------------
+
+def _tokenize_error():
+    from ollama import ResponseError
+    return ResponseError("tokenize error: ", 500)
+
+
+def test_one_llm_failure_does_not_abort_the_evaluation(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "raises", {"a_case.cpp": _tokenize_error()})
+    results_dir = evaluate.run_evaluation_suite()
+
+    assert [Path(a.file_path).name.split("_", 2)[-1] for a in _FakeAgent.instances] == [
+        "a_case.cpp", "b_case.py", "c_case.py", "d_case.py"], "every benchmark still runs"
+    info = json.loads((Path(results_dir) / "run_info.json").read_text(encoding="utf-8"))
+    assert info["counts"]["infrastructure_failures"] == 1
+    (failure,) = info["infrastructure_failures"]
+    assert failure == {
+        "filename": "a_case.cpp", "category": "validated", "job_id": failure["job_id"],
+        "status": "INFRASTRUCTURE_ERROR", "error_type": "ResponseError",
+        "error": "tokenize error: (status code: 500)",
+    }
+    assert failure["job_id"].endswith("_a_case")
+
+
+def test_infrastructure_failure_is_excluded_from_convergence(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "raises", {"a_case.cpp": _tokenize_error()})
+    monkeypatch.setattr(_FakeAgent, "outcomes", {"b_case.py": (True, True, None)})
+    report = _report(evaluate.run_evaluation_suite())
+
+    validated, rest = report.split("## 2. Runner Regression Checks", 1)
+    assert "Validated Convergence Rate:** 100.00% (1/1)" in validated
+    assert "Reached exit code 0 (not validated, same 1 benchmarks):** 100.00% (1/1)" in validated
+    assert "1 further validated benchmark(s) had an infrastructure failure and are not counted: a_case.cpp" \
+        in validated
+    assert "| a_case.cpp |" not in validated, "not listed as a pass or a fail"
+    assert "BEHAVIOUR_MISMATCH" not in report and "NO_EXIT_ZERO" not in report
+
+    assert "WARNING: 1 benchmark(s) did not complete because of an infrastructure failure" in report
+    infra = report.split("## 4. Infrastructure Failures (1, no verdict)", 1)[1]
+    assert "| a_case.cpp | validated | INFRASTRUCTURE_ERROR | ResponseError | " \
+           "tokenize error: (status code: 500) |" in infra
+
+
+def test_regression_benchmark_infrastructure_failure_keeps_its_runner_check(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "raises", {"c_case.py": ConnectionError("Failed to connect to Ollama.")})
+    report = _report(evaluate.run_evaluation_suite())
+    regression, rest = report.split("## 2. Runner Regression Checks", 1)[1].split("## 3. Excluded Benchmarks", 1)
+    excluded, infra = rest.split("## 4. Infrastructure Failures", 1)
+    assert "| c_case.py | Execution | ZeroDivisionError | Execution | 1 | PASS |" in regression
+    assert "c_case.py" not in excluded
+    assert "| c_case.py | regression | INFRASTRUCTURE_ERROR | ConnectionError | Failed to connect to Ollama. |" \
+        in infra
+
+
+@pytest.mark.parametrize("make_exc", [
+    lambda: __import__("agent.llm_agent", fromlist=["x"]).PromptTooLargeError(100, 20_000),
+    lambda: __import__("docker.errors", fromlist=["x"]).DockerException("daemon unavailable"),
+    lambda: ConnectionError("refused"),
+])
+def test_each_infrastructure_exception_is_classified(workspace, monkeypatch, make_exc):
+    exc = make_exc()
+    monkeypatch.setattr(_FakeAgent, "raises", {"b_case.py": exc})
+    info = json.loads((Path(evaluate.run_evaluation_suite()) / "run_info.json").read_text(encoding="utf-8"))
+    assert [(f["filename"], f["error_type"]) for f in info["infrastructure_failures"]] == [
+        ("b_case.py", type(exc).__name__)]
+
+
+@pytest.mark.parametrize("exc", [KeyError("bug"), ValueError("bug"), TypeError("bug"), RuntimeError("bug")])
+def test_programming_errors_still_stop_the_run(workspace, monkeypatch, exc):
+    monkeypatch.setattr(_FakeAgent, "raises", {"a_case.cpp": exc})
+    with pytest.raises(type(exc)):
+        evaluate.run_evaluation_suite()
+
+
+def test_all_benchmarks_failing_still_writes_a_report(workspace, monkeypatch):
+    monkeypatch.setattr(_FakeAgent, "raises", {n: _tokenize_error() for n in MANIFEST["benchmarks"]})
+    report = _report(evaluate.run_evaluation_suite())
+    assert "Validated Convergence Rate:** 0.00% (0/0)" in report
+    assert "## 4. Infrastructure Failures (4, no verdict)" in report
+
+
+def test_error_detail_is_one_short_line(workspace, monkeypatch):
+    from ollama import ResponseError
+    monkeypatch.setattr(_FakeAgent, "raises", {"a_case.cpp": ResponseError("line1\nline2 | " + "x" * 1000, 500)})
+    info = json.loads((Path(evaluate.run_evaluation_suite()) / "run_info.json").read_text(encoding="utf-8"))
+    detail = info["infrastructure_failures"][0]["error"]
+    assert "\n" not in detail and len(detail) <= 300 and detail.startswith("line1 line2 |")
+
+
+def test_no_infrastructure_section_when_everything_completes(workspace):
+    report = _report(evaluate.run_evaluation_suite())
+    assert "Infrastructure Failures" not in report and "did not complete" not in report

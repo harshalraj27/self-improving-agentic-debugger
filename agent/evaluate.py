@@ -12,6 +12,12 @@ defined in the hidden manifest data/validation/<suite>/manifest.json:
               that outcome is reported separately and is part of no rate, and
               its fixes are never stored in memory.
 
+A benchmark whose agent run fails because a service it depends on failed
+(Ollama, Docker, or a prompt over the LLM budget) is recorded as an
+infrastructure failure: it has no verdict, is listed separately, and is left
+out of every rate and average. Other exceptions are programming errors and
+still stop the run.
+
 Historical v1 results (commit 1d13c25, success = exit code 0) are not
 comparable and are never combined with v2 results.
 """
@@ -24,8 +30,11 @@ import time
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from docker.errors import DockerException
+from ollama import ResponseError
 
 from agent.agent import Agent
+from agent.llm_agent import PromptTooLargeError
 from agent.validation import (
     DEFAULT_VALIDATION_ROOT,
     VALIDATION_UNAVAILABLE,
@@ -43,6 +52,34 @@ SUITE_VERSION_FILE = "SUITE_VERSION"
 # (data/chroma_db) is shared with the CLI/API and keeps fixes from earlier runs,
 # which would let the agent "recall" fixes for the same benchmark files.
 EVALUATION_MEMORY_ROOT = Path("data/evaluation_memory")
+
+INFRASTRUCTURE_ERROR = "INFRASTRUCTURE_ERROR"
+# Exceptions from agent.run() that mean a dependency failed, not the repair:
+# - ollama.ResponseError: the Ollama server returned an error (e.g. HTTP 500
+#   "tokenize error", 404 model not found);
+# - ConnectionError: the Ollama client could not reach the server (it raises
+#   the builtin ConnectionError), or another connection failure;
+# - PromptTooLargeError: the prompt exceeded the LLM budget and was not sent;
+# - docker.errors.DockerException: the Docker daemon or API failed outside the
+#   sandbox wrapper's own handling.
+# Anything else (KeyError, ValueError, ...) is a bug and is not caught.
+INFRASTRUCTURE_EXCEPTIONS = (ResponseError, ConnectionError, PromptTooLargeError, DockerException)
+_ERROR_DETAIL_CHARS = 300
+
+
+def _infrastructure_failure(asset_path: Path, category: str, job_id: str, exc: BaseException) -> dict:
+    # Only the exception type and a short, single-line message are kept. The
+    # message comes from Ollama/Docker/the prompt budget, not from the hidden
+    # validator, whose results never raise.
+    detail = " ".join(str(exc).split())[:_ERROR_DETAIL_CHARS]
+    return {
+        "filename": asset_path.name,
+        "category": category,
+        "job_id": job_id,
+        "status": INFRASTRUCTURE_ERROR,
+        "error_type": type(exc).__name__,
+        "error": detail,
+    }
 
 
 def _fresh_memory_path() -> Path:
@@ -127,8 +164,11 @@ def _pct(part, whole):
 
 
 def _write_report(path: Path, info: dict, validated_records: list, excluded_records: list,
-                  regression_results: list) -> None:
+                  regression_results: list, infrastructure_failures: list = ()) -> None:
+    # Benchmarks with an infrastructure failure have no verdict and are not in
+    # validated_records/excluded_records, so every rate below leaves them out.
     n_valid = len(validated_records)
+    infra_validated = [f for f in infrastructure_failures if f["category"] == "validated"]
     validated_fixes = sum(1 for r in validated_records if r["validated"] is True)
     exit_zero = sum(1 for r in validated_records if r["reached_exit_zero"])
     unavailable = sum(1 for r in validated_records if r["validation_category"] == VALIDATION_UNAVAILABLE)
@@ -146,10 +186,19 @@ def _write_report(path: Path, info: dict, validated_records: list, excluded_reco
         rf.write(f"* **Vector memory for this run:** `{info['memory_path']}` (new and empty at start)\n")
         rf.write(f"* **Token count source(s):** {', '.join(info['token_sources']) or 'none'}\n")
         rf.write("* **Historical v1 results** (commit 1d13c25, success = exit code 0) are not comparable "
-                 "and are not included.\n\n")
+                 "and are not included.\n")
+        if infrastructure_failures:
+            rf.write(f"* **WARNING: {len(infrastructure_failures)} benchmark(s) did not complete because of an "
+                     "infrastructure failure** and have no verdict; they are excluded from every rate and "
+                     "average below (see section 4).\n")
+        rf.write("\n")
 
         rf.write(f"## 1. Validated Debugging Convergence ({n_valid} benchmarks)\n")
-        rf.write("A benchmark counts as fixed only if the patched program passes its hidden correctness checks.\n\n")
+        rf.write("A benchmark counts as fixed only if the patched program passes its hidden correctness checks.\n")
+        if infra_validated:
+            rf.write(f"{len(infra_validated)} further validated benchmark(s) had an infrastructure failure and "
+                     f"are not counted: {', '.join(f['filename'] for f in infra_validated)}.\n")
+        rf.write("\n")
         rf.write(f"* **Validated Convergence Rate:** {_pct(validated_fixes, n_valid):.2f}% "
                  f"({validated_fixes}/{n_valid})\n")
         rf.write(f"* **Reached exit code 0 (not validated, same {n_valid} benchmarks):** "
@@ -218,6 +267,16 @@ def _write_report(path: Path, info: dict, validated_records: list, excluded_reco
         for r in excluded_records:
             rf.write(f"| {r['filename']} | {'yes' if r['reached_exit_zero'] else 'no'} | {r['retry_cycles']} "
                      f"| {r['llm_calls']} | {r['total_tokens']:.0f} |\n")
+
+        if infrastructure_failures:
+            rf.write(f"\n## 4. Infrastructure Failures ({len(infrastructure_failures)}, no verdict)\n")
+            rf.write("The agent run stopped because a dependency failed (Ollama, Docker or the LLM prompt "
+                     "budget). These are not wrong fixes and are excluded from all rates and averages.\n\n")
+            rf.write("| Benchmark | Category | Status | Error Type | Detail |\n")
+            rf.write("| --- | --- | --- | --- | --- |\n")
+            for f in infrastructure_failures:
+                detail = f["error"].replace("|", "\\|")
+                rf.write(f"| {f['filename']} | {f['category']} | {f['status']} | {f['error_type']} | {detail} |\n")
 
 
 def _write_chart(path: Path, records: list) -> None:
@@ -309,6 +368,7 @@ def run_evaluation_suite(memory_path=None):
 
     evaluation_records = []
     regression_results = []
+    infrastructure_failures = []
 
     print(f"[*] Suite {suite}: processing {len(benchmark_files)} benchmark assets across isolation layer...")
     print(f"[*] Vector memory for this run: {run_memory_path}")
@@ -340,7 +400,14 @@ def run_evaluation_suite(memory_path=None):
                 "category": category,
             },
         )
-        agent_instance.run()
+        try:
+            agent_instance.run()
+        except INFRASTRUCTURE_EXCEPTIONS as exc:
+            failure = _infrastructure_failure(asset_path, category, current_job_id, exc)
+            infrastructure_failures.append(failure)
+            print(f"[Warning] {asset_path.name}: {INFRASTRUCTURE_ERROR} ({failure['error_type']}: "
+                  f"{failure['error']}). No verdict; continuing with the next benchmark.")
+            continue
 
         trace_file_path = telemetry_dir / f"trace_{agent_instance.job_id}.json"
         if not trace_file_path.exists():
@@ -390,12 +457,15 @@ def run_evaluation_suite(memory_path=None):
         "regression_benchmarks": sum(1 for s in manifest["benchmarks"].values() if s["category"] == "regression"),
         "validated_fixes": sum(1 for r in validated_records if r["validated"] is True),
         "regression_checks_passed": sum(1 for r in regression_results if r["passed"]),
+        "infrastructure_failures": len(infrastructure_failures),
     }
 
     report_path = results_dir / "evaluation_report.md"
-    _write_report(report_path, info, validated_records, excluded_records, regression_results)
+    _write_report(report_path, info, validated_records, excluded_records, regression_results,
+                  infrastructure_failures)
     (results_dir / "run_info.json").write_text(
-        json.dumps({**info, "regression_checks": regression_results}, indent=2), encoding="utf-8")
+        json.dumps({**info, "regression_checks": regression_results,
+                    "infrastructure_failures": infrastructure_failures}, indent=2), encoding="utf-8")
     shutil.copy2(report_path, Path("evaluation_report.md"))
     print(f"[+] Report written to: {report_path} (copied to evaluation_report.md)")
 
