@@ -28,7 +28,7 @@ from core.sandbox.sandbox_run import SandboxRun
 from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
-SPEC = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]["type_1.py"]
+SPEC = load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation")["benchmarks"]["type_1.py"]
 CORRECT = REPO / "tests" / "fixtures" / "v2" / "correct" / "type_1.py"
 CORRECT_BODY = CORRECT.read_text(encoding="utf-8")
 

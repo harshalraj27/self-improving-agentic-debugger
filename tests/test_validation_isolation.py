@@ -34,7 +34,7 @@ from core.sandbox.sandbox_run import SandboxRun
 from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
-MANIFEST = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]
+MANIFEST = load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation")["benchmarks"]
 VALIDATED = sorted(n for n, s in MANIFEST.items() if s["category"] == "validated")
 
 
@@ -163,5 +163,5 @@ def test_validator_repr_does_not_expose_spec():
 
 
 def test_manifest_is_valid_json_with_suite_label():
-    data = json.loads((REPO / "data" / "validation" / "v2" / "manifest.json").read_text(encoding="utf-8"))
+    data = json.loads((REPO / "tests" / "fixtures" / "v2" / "validation" / "v2" / "manifest.json").read_text(encoding="utf-8"))
     assert data["suite"] == "v2"

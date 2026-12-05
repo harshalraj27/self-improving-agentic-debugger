@@ -172,22 +172,27 @@ Code Change per 1k Tokens = (ΔCode Similarity / total_tokens) × 1000
 | Suite | Where | Success criterion |
 | ----- | ----- | ----------------- |
 | **v1** (historical) | commit `1d13c25` | process exit code 0 |
-| **v2** (current) | `data/benchmarks/` (`SUITE_VERSION`) | hidden correctness validation |
+| **v2** (retired) | 18 hand-written programs, kept as validator test fixtures in `tests/fixtures/v2/` | hidden correctness validation |
+| **v3** (current) | `data/benchmarks/` (`SUITE_VERSION`): 40 tasks from HumanEvalFix | hidden correctness validation |
 
-Results from different suites are never combined. v1 results are kept as historical numbers only.
+Results from different suites are never combined. v1 and v2 results are historical.
 
-v2 revises five benchmarks so their intended behaviour can be checked (`bound_1`, `type_1`, `type_2`, `timeout_01`, `bound_4`; each states its contract in a docstring or comment) and restores the original syntax error in `py_syntax.py`. The hidden manifest `data/validation/v2/manifest.json` places each of the 18 benchmarks in one of two categories:
+**v3** is a fixed, reproducible sample of [HumanEvalFix](https://huggingface.co/datasets/bigcode/humanevalpack) (HumanEvalPack, MIT licence; Muennighoff et al., *OctoPack*, 2023): 20 Python and 20 C++ tasks drawn with seed `20261205` from dataset revision `9a41762f`, among tasks that have a visible example test (C++: and need no Boost). `tools/import_humanevalfix.py` regenerates the files, the manifest and the reference fixtures from the two pinned dataset files; the manifest records the dataset revision, file hashes and selected task ids.
 
-- **Validated (11):** the agent runs with hidden validation. A fix counts only if it passes; on failure the agent sees a generic message with a category (`BEHAVIOUR_MISMATCH`, `MEMORY_ERROR`, `MISSING_ENTRY_POINT`, `VALIDATION_TIMEOUT`) and keeps debugging. Python checks call the patched functions with hidden inputs; C++ checks compile with AddressSanitizer/UBSan and compare output.
-- **Runner regression (7):** no defensible correctness specification exists (`bound_2`, `cpp_runtime`, `cpp_type_mismatch`, `py_runtime_logic`, `timeout_02`, `timeout_04`, `type_04`). The original file is run once to check the runner classifies its failure as expected. The agent's outcome on these is reported separately and is part of no rate.
+Each benchmark file contains the task's docstring, the **buggy** function and the dataset's visible example test, which is what the agent runs and sees fail (for two C++ tasks, `is_bored` and `is_equal_to_sum_even`, the example test does not catch the bug: the program exits 0 and only hidden validation fails it). A fix counts only if it passes the dataset's **full** test set, converted into hidden cases in `data/validation/v3/manifest.json`:
 
-Expected values never enter the sandbox: each validation run mounts a fresh temporary folder holding only a copy of the candidate, and all comparisons happen on the host.
+- **Python:** the patched function is called on each hidden input in an isolated child process and its return value is compared on the host with Python `==` semantics (or `abs(actual - expected) < tolerance` where the dataset's assert uses one).
+- **C++:** a generated harness includes the candidate (its own `main` renamed), calls the function on each hidden input under AddressSanitizer/UBSan and prints the results; the host compares them with the expected values.
+
+On failure the agent sees only a generic message with a category (`BEHAVIOUR_MISMATCH`, `MEMORY_ERROR`, `MISSING_ENTRY_POINT`, `VALIDATION_TIMEOUT`) and keeps debugging. Expected values never enter the sandbox: each validation run mounts a fresh temporary folder holding only a copy of the candidate, the inputs are passed to the harness, and all comparisons happen on the host.
+
+**Caveat:** HumanEval is widely used and very likely part of the model's training data, so v3 scores may be optimistic compared with unseen code.
 
 Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, runner regression checks and excluded outcomes in separate sections), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
 
 ### Historical Sample Report (suite v1, commit `1d13c25`, success = exit code 0)
 
-These numbers were produced by the v1 suite and the earlier evaluation code (shared persistent memory, estimated tokens, no correctness check). They are not comparable with v2 results.
+These numbers were produced by the v1 suite and the earlier evaluation code (shared persistent memory, estimated tokens, no correctness check). They are not comparable with v2 or v3 results.
 
 **High-Level Performance** *(n = 18 test scripts)*
 
@@ -248,10 +253,12 @@ agentic-debugger/
 ├── train/
 │   ├── build_dataset.py    # Trajectory filtering & chat-format JSONL compiler
 │   └── fine_tune.py        # PEFT LoRA Hugging Face training harness
+├── tools/
+│   └── import_humanevalfix.py # Rebuilds benchmark suite v3 from the pinned dataset
 ├── tests/                  # pytest suite (no Docker or Ollama required)
 ├── data/
-│   ├── benchmarks/         # Benchmark suite v2 (18 programs + SUITE_VERSION)
-│   ├── validation/v2/      # Hidden correctness specs (never mounted into a sandbox)
+│   ├── benchmarks/         # Benchmark suite v3 (40 HumanEvalFix tasks + SUITE_VERSION)
+│   ├── validation/v3/      # Hidden correctness specs (never mounted into a sandbox)
 │   ├── evaluation_scratch/ # Isolated runtime temporary directories (generated)
 │   ├── evaluation_memory/  # Fresh vector memory per evaluation run (generated)
 │   ├── telemetry/          # Serialized JSON trajectory logs (generated)
@@ -302,17 +309,17 @@ docker build -t agentic-sandbox:latest core/sandbox
 
 ### 2. Benchmarks
 
-The 18 benchmark programs of suite v2 are included in `data/benchmarks/`, and their hidden specifications in `data/validation/v2/`. The evaluation suite stops with an error if the folder is empty, if `SUITE_VERSION` is missing, or if the files and the manifest disagree.
+The 40 benchmark programs of suite v3 are included in `data/benchmarks/`, and their hidden specifications in `data/validation/v3/`. The evaluation suite stops with an error if the folder is empty, if `SUITE_VERSION` is missing, or if the files and the manifest disagree. To regenerate them, download the two pinned parquet files named in `tools/import_humanevalfix.py`, install the dev requirements and run `python tools/import_humanevalfix.py PYTHON_PARQUET CPP_PARQUET`.
 
 ### 3. Run the Evaluation Suite
 
-Runs the FSM across all 18 benchmarks in Docker (11 with hidden validation, 7 as runner regression checks), collects metrics, and writes the charts:
+Runs the FSM across all 40 benchmarks in Docker, each with hidden validation, collects metrics, and writes the charts:
 
 ```
 python -m agent.evaluate
 ```
 
-Outputs: `results/v2/<timestamp>_<commit>/` containing `evaluation_report.md`, `run_info.json`, `analytics_chart.png` and the run's telemetry. The latest report and chart are also copied to the repository root.
+Outputs: `results/v3/<timestamp>_<commit>/` containing `evaluation_report.md`, `run_info.json`, `analytics_chart.png` and the run's telemetry. The latest report and chart are also copied to the repository root.
 
 ### 4. Start the Web Gateway
 

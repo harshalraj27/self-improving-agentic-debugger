@@ -1,10 +1,9 @@
-"""End-to-end run of the real v2 evaluation suite.
+"""End-to-end run of the real evaluation suite (v3, HumanEvalFix sample).
 
 Real: evaluation suite, agent FSM, runners, patcher, hidden validator,
 ChromaDB memory, telemetry, report, dataset builder.
 Replaced: Docker (local executor, not a sandbox), Ollama (returns the
-reference fix for validated benchmarks, a trivial program otherwise) and the
-embedding model. Marked `sandbox`: needs /bin/sh and a sanitizer-capable g++
+dataset's reference solution for each task) and the embedding model. Marked `sandbox`: needs /bin/sh and a sanitizer-capable g++
 (Linux/WSL).
 """
 
@@ -26,7 +25,7 @@ from tests.conftest import local_executor, local_run
 from train.build_dataset import compile_trajectory_dataset
 
 REPO = Path(__file__).resolve().parent.parent
-CORRECT = REPO / "tests" / "fixtures" / "v2" / "correct"
+REFERENCE = REPO / "tests" / "fixtures" / "v3" / "reference"
 
 
 def _tail_executor(host_file_path, command, timeout):
@@ -42,7 +41,7 @@ def _capped_executor(host_file_path, command, timeout):
 
 
 @pytest.mark.sandbox
-def test_full_v2_evaluation(monkeypatch, tmp_path, fake_embedder):
+def test_full_v3_evaluation(monkeypatch, tmp_path, fake_embedder):
     shutil.copytree(REPO / "data" / "benchmarks", tmp_path / "data" / "benchmarks")
     shutil.copytree(REPO / "data" / "validation", tmp_path / "data" / "validation")
     monkeypatch.chdir(tmp_path)
@@ -63,13 +62,9 @@ def test_full_v2_evaluation(monkeypatch, tmp_path, fake_embedder):
     def fake_llm(system_prompt, user_prompt, model_name="qwen2.5-coder:7b"):
         for name, source in originals.items():
             if source.strip() and source.strip() in user_prompt:
-                fix = CORRECT / name
-                if fix.exists():
-                    return LLMResponse(f"```{'cpp' if name.endswith('.cpp') else 'python'}\n"
-                                       f"{fix.read_text(encoding='utf-8')}```", 100, 20)
-                if name.endswith(".cpp"):
-                    return LLMResponse("```cpp\nint main() { return 0; }\n```", 100, 10)
-                return LLMResponse("```python\npass\n```", 100, 5)
+                fix = REFERENCE / name
+                return LLMResponse(f"```{'cpp' if name.endswith('.cpp') else 'python'}\n"
+                                   f"{fix.read_text(encoding='utf-8')}```", 100, 20)
         return LLMResponse("no code block", 100, 3)
 
     monkeypatch.setattr(agent_module, "query_debugger_with_usage", fake_llm)
@@ -78,32 +73,31 @@ def test_full_v2_evaluation(monkeypatch, tmp_path, fake_embedder):
     info = json.loads((results_dir / "run_info.json").read_text())
     report = (results_dir / "evaluation_report.md").read_text()
 
-    assert info["counts"] == {"validated_benchmarks": 11, "regression_benchmarks": 7,
-                              "validated_fixes": 11, "regression_checks_passed": 7,
+    assert info["suite"] == "v3"
+    assert info["counts"] == {"validated_benchmarks": 40, "regression_benchmarks": 0,
+                              "validated_fixes": 40, "regression_checks_passed": 0,
                               "infrastructure_failures": 0}
-    assert "Validated Convergence Rate:** 100.00% (11/11)" in report
-    assert "**Passed:** 7/7" in report
+    assert "Validated Convergence Rate:** 100.00% (40/40)" in report
+    assert "Sections 2-3 (runner regression checks, excluded benchmarks) are empty" in report
+    assert "## 2. Runner Regression Checks" not in report
+    assert "Retired suite v2" in report
 
-    # The unfixed bound_4 is nondeterministic under a normal build: depending on
-    # memory layout it either crashes or exits 0. Either way it must not pass:
-    # a crash is an ordinary failure; an exit 0 is caught by validation.
-    trace = next((results_dir / "telemetry").glob("trace_*_bound_4.json"))
-    trajectory = json.loads(trace.read_text())["trajectory"]
-    first_observed = next(s for s in trajectory if s["state"] == "OBSERVED")["metadata"]
-    bound_4_exited_zero = first_observed["exit_code"] == 0
-    if bound_4_exited_zero:
-        assert first_observed["validation_category"] == "MEMORY_ERROR"
-    else:
-        assert first_observed["success"] is False and first_observed["validation_category"] is None
+    # Two C++ tasks' bugs are not caught by their visible example test: the
+    # unfixed program exits 0 and only hidden validation fails it, with the
+    # generic message the agent sees.
+    for name in ("hef_cpp_091_is_bored", "hef_cpp_138_is_equal_to_sum_even"):
+        trace = next((results_dir / "telemetry").glob(f"trace_*_{name}.json"))
+        observed = next(s for s in json.loads(trace.read_text())["trajectory"] if s["state"] == "OBSERVED")
+        assert observed["metadata"]["exit_code"] == 0
+        assert observed["metadata"]["validation_category"] == "BEHAVIOUR_MISMATCH"
 
-    # Memory: validated fixes whose first failure was a real error trace. If
-    # bound_4's only failure was the generic validation message, it is not stored.
+    # Memory keeps validated fixes whose first failure was a real error trace;
+    # the two above failed only with the generic validation message.
     from agent.memory import DebuggingMemory
 
-    expected_stored = 10 if bound_4_exited_zero else 11
-    assert DebuggingMemory(info["memory_path"])._collection.count() == expected_stored
+    assert DebuggingMemory(info["memory_path"])._collection.count() == 38
 
-    # Training data: one record (final call) per validated fix; none from regression runs.
+    # Training data: one record (final call) per validated fix.
     out = tmp_path / "ds.jsonl"
     compile_trajectory_dataset("data/telemetry", str(out))
-    assert len(out.read_text().splitlines()) == 11
+    assert len(out.read_text().splitlines()) == 40

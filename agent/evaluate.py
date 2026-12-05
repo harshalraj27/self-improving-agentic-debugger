@@ -1,6 +1,7 @@
 """Benchmark evaluation for the agentic debugger.
 
-Suite v2 (data/benchmarks/SUITE_VERSION) splits benchmarks into two categories,
+The suite in data/benchmarks (version in SUITE_VERSION; currently v3, 40
+HumanEvalFix tasks, all validated) splits benchmarks into two categories,
 defined in the hidden manifest data/validation/<suite>/manifest.json:
 
 - validated:  the agent runs with a HiddenValidator. A benchmark counts as fixed
@@ -18,8 +19,9 @@ infrastructure failure: it has no verdict, is listed separately, and is left
 out of every rate and average. Other exceptions are programming errors and
 still stop the run.
 
-Historical v1 results (commit 1d13c25, success = exit code 0) are not
-comparable and are never combined with v2 results.
+Results of different suite versions are never combined: v1 (commit 1d13c25,
+success = exit code 0) and v2 (18 hand-written benchmarks, retired; kept as
+validator test fixtures) are historical.
 """
 
 import hashlib
@@ -163,6 +165,30 @@ def _pct(part, whole):
     return (part / whole * 100.0) if whole else 0.0
 
 
+
+def _write_regression_sections(rf, regression_results: list, excluded_records: list) -> None:
+    n_reg = len(regression_results)
+    rf.write(f"## 2. Runner Regression Checks ({n_reg} benchmarks, original files, no agent)\n")
+    rf.write("Checks that the runner classifies each original failure as expected. "
+             "Not part of debugging convergence.\n\n")
+    rf.write(f"* **Passed:** {sum(1 for r in regression_results if r['passed'])}/{n_reg}\n\n")
+    rf.write("| Benchmark | Expected Stage | Expected in stderr | Observed Stage | Exit Code | Result |\n")
+    rf.write("| --- | --- | --- | --- | --- | --- |\n")
+    for r in regression_results:
+        rf.write(f"| {r['filename']} | {r['expected_stage']} | {r['expected_stderr_contains'] or ''} "
+                 f"| {r['observed_stage']} | {r['observed_exit_code']} | {'PASS' if r['passed'] else 'FAIL'} |\n")
+    rf.write("\n")
+
+    rf.write(f"## 3. Excluded Benchmarks: Agent Outcomes ({len(excluded_records)}, unvalidated)\n")
+    rf.write("No defensible correctness specification exists for these, so exit code 0 is reported "
+             "for information only. Not part of any rate; fixes are not stored in memory.\n\n")
+    rf.write("| Benchmark | Reached Exit 0 | Retries | LLM Calls | Total Tokens |\n")
+    rf.write("| --- | --- | --- | --- | --- |\n")
+    for r in excluded_records:
+        rf.write(f"| {r['filename']} | {'yes' if r['reached_exit_zero'] else 'no'} | {r['retry_cycles']} "
+                 f"| {r['llm_calls']} | {r['total_tokens']:.0f} |\n")
+
+
 def _write_report(path: Path, info: dict, validated_records: list, excluded_records: list,
                   regression_results: list, infrastructure_failures: list = ()) -> None:
     # Benchmarks with an infrastructure failure have no verdict and are not in
@@ -187,6 +213,9 @@ def _write_report(path: Path, info: dict, validated_records: list, excluded_reco
         rf.write(f"* **Token count source(s):** {', '.join(info['token_sources']) or 'none'}\n")
         rf.write("* **Historical v1 results** (commit 1d13c25, success = exit code 0) are not comparable "
                  "and are not included.\n")
+        if info["suite"] != "v2":
+            rf.write("* **Retired suite v2** (18 hand-written benchmarks) results are not comparable "
+                     "and are not included.\n")
         if infrastructure_failures:
             rf.write(f"* **WARNING: {len(infrastructure_failures)} benchmark(s) did not complete because of an "
                      "infrastructure failure** and have no verdict; they are excluded from every rate and "
@@ -248,25 +277,12 @@ def _write_report(path: Path, info: dict, validated_records: list, excluded_reco
         rf.write("\n")
 
         n_reg = len(regression_results)
-        rf.write(f"## 2. Runner Regression Checks ({n_reg} benchmarks, original files, no agent)\n")
-        rf.write("Checks that the runner classifies each original failure as expected. "
-                 "Not part of debugging convergence.\n\n")
-        rf.write(f"* **Passed:** {sum(1 for r in regression_results if r['passed'])}/{n_reg}\n\n")
-        rf.write("| Benchmark | Expected Stage | Expected in stderr | Observed Stage | Exit Code | Result |\n")
-        rf.write("| --- | --- | --- | --- | --- | --- |\n")
-        for r in regression_results:
-            rf.write(f"| {r['filename']} | {r['expected_stage']} | {r['expected_stderr_contains'] or ''} "
-                     f"| {r['observed_stage']} | {r['observed_exit_code']} | {'PASS' if r['passed'] else 'FAIL'} |\n")
-        rf.write("\n")
-
-        rf.write(f"## 3. Excluded Benchmarks: Agent Outcomes ({len(excluded_records)}, unvalidated)\n")
-        rf.write("No defensible correctness specification exists for these, so exit code 0 is reported "
-                 "for information only. Not part of any rate; fixes are not stored in memory.\n\n")
-        rf.write("| Benchmark | Reached Exit 0 | Retries | LLM Calls | Total Tokens |\n")
-        rf.write("| --- | --- | --- | --- | --- |\n")
-        for r in excluded_records:
-            rf.write(f"| {r['filename']} | {'yes' if r['reached_exit_zero'] else 'no'} | {r['retry_cycles']} "
-                     f"| {r['llm_calls']} | {r['total_tokens']:.0f} |\n")
+        if not regression_results and not excluded_records:
+            # A suite with only validated benchmarks (v3): sections 2-3 would be empty.
+            rf.write("Sections 2-3 (runner regression checks, excluded benchmarks) are empty: "
+                     "every benchmark in this suite is validated.\n")
+        else:
+            _write_regression_sections(rf, regression_results, excluded_records)
 
         if infrastructure_failures:
             rf.write(f"\n## 4. Infrastructure Failures ({len(infrastructure_failures)}, no verdict)\n")

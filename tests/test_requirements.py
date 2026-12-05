@@ -1,4 +1,8 @@
-"""Step 1: every third-party package the code imports is declared in requirements.txt."""
+"""Step 1: every third-party package the code imports is declared in requirements.txt.
+
+Maintenance tools (tools/, e.g. the HumanEvalFix importer) are not part of the
+running application; their extra packages are declared in requirements-dev.txt.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +32,8 @@ def _requirement_names(path: Path) -> set[str]:
     return names
 
 
-FIRST_PARTY_DIRS = ("agent", "core", "train")
+FIRST_PARTY_DIRS = ("agent", "core", "train", "tools")
+DEV_ONLY_DIRS = ("tools",)
 FIRST_PARTY_FILES = ("app.py", "main.py")
 
 
@@ -54,9 +59,11 @@ def _parse_source(path: Path) -> ast.AST:
     return ast.parse(path.read_bytes(), filename=str(path))
 
 
-def _third_party_imports() -> set[str]:
+def _third_party_imports(dev_tools: bool = False) -> set[str]:
     modules = set()
     for py_file in _first_party_sources():
+        if (py_file.relative_to(REPO_ROOT).parts[0] in DEV_ONLY_DIRS) is not dev_tools:
+            continue
         tree = _parse_source(py_file)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -79,6 +86,17 @@ def test_every_imported_package_is_declared():
     assert missing == [], f"Imported but not in requirements.txt: {missing}"
 
 
+def test_tool_imports_are_declared_in_dev_requirements():
+    declared = _requirement_names(REPO_ROOT / "requirements.txt") | _requirement_names(REPO_ROOT / "requirements-dev.txt")
+    missing = sorted(
+        IMPORT_TO_PACKAGE.get(m, m).lower().replace("_", "-")
+        for m in _third_party_imports(dev_tools=True)
+        if IMPORT_TO_PACKAGE.get(m, m).lower().replace("_", "-") not in declared
+    )
+    assert missing == [], f"Imported by tools/ but not in requirements(-dev).txt: {missing}"
+    assert "pyarrow" in _third_party_imports(dev_tools=True)
+
+
 def test_ollama_is_declared_with_typed_response_floor():
     text = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
     assert re.search(r"^ollama>=0\.4\.0\s*$", text, flags=re.MULTILINE)
@@ -98,7 +116,7 @@ def test_dev_requirements_include_test_tools():
 def test_scanner_covers_the_project_sources():
     names = {p.relative_to(REPO_ROOT).as_posix() for p in _first_party_sources()}
     assert {"app.py", "main.py", "agent/agent.py", "agent/validation.py", "agent/evaluate.py",
-            "core/sandbox/docker_engine.py", "train/fine_tune.py"} <= names
+            "core/sandbox/docker_engine.py", "train/fine_tune.py", "tools/import_humanevalfix.py"} <= names
     assert not any(n.startswith(("tests/", "data/")) for n in names)
 
 

@@ -1,4 +1,8 @@
-"""Benchmark suite v2: files, manifest, original failures, hidden-check verdicts.
+"""Retired benchmark suite v2: files, manifest, original failures, hidden-check verdicts.
+
+Suite v3 (HumanEvalFix) replaced these 18 benchmarks in data/benchmarks. Their files
+and manifest are kept under tests/fixtures/v2 because they exercise every
+validator mode and failure category (python_stdout, cpp_stdout, MEMORY_ERROR, ...).
 
 Validation runs through the local executor (tests/conftest.py), which has the
 same contract as the Docker wrapper but is not a sandbox. C++ cases compile
@@ -29,9 +33,9 @@ from agent.validation import (
 from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
-BENCH = REPO / "data" / "benchmarks"
+BENCH = REPO / "tests" / "fixtures" / "v2" / "benchmarks"
 FIX = REPO / "tests" / "fixtures" / "v2"
-MANIFEST = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]
+MANIFEST = load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation")["benchmarks"]
 
 VALIDATED = sorted(n for n, s in MANIFEST.items() if s["category"] == "validated")
 REGRESSION = sorted(n for n, s in MANIFEST.items() if s["category"] == "regression")
@@ -65,7 +69,7 @@ def test_suite_version_is_v2():
 def test_manifest_covers_exactly_the_benchmark_files():
     files = sorted(list(BENCH.glob("*.py")) + list(BENCH.glob("*.cpp")))
     assert len(files) == 18
-    check_manifest_coverage(load_manifest("v2", REPO / "data" / "validation"), files)
+    check_manifest_coverage(load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation"), files)
 
 
 def test_category_split_is_11_validated_and_7_regression():
@@ -86,7 +90,7 @@ def test_py_syntax_is_restored_byte_for_byte_from_bcc7cb3():
 
 def test_hidden_specs_live_outside_the_benchmark_folder():
     assert not list(BENCH.rglob("*.json"))
-    assert (REPO / "data" / "validation" / "v2" / "manifest.json").is_file()
+    assert (REPO / "tests" / "fixtures" / "v2" / "validation" / "v2" / "manifest.json").is_file()
 
 
 # --- visible programs still fail the way the originals did -----------------

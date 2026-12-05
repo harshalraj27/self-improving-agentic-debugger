@@ -175,7 +175,7 @@ def test_cpp_validation_leaves_no_temporary_files():
         return {p.name for p in root.iterdir() if p.name.startswith(("agentdbg_run_", "agentdbg_mount_"))}
 
     before = snapshot()
-    spec = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]["cpp_syntax.cpp"]
+    spec = load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation")["benchmarks"]["cpp_syntax.cpp"]
     result = HiddenValidator(spec, executor=harness.local_run)(str(REPO / "tests/fixtures/v2/correct/cpp_syntax.cpp"))
     assert result.passed
     assert snapshot() == before

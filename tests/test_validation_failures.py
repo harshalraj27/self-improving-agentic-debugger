@@ -29,7 +29,7 @@ from core.sandbox.sandbox_run import SandboxRun
 from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
-MANIFEST = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]
+MANIFEST = load_manifest("v2", REPO / "tests" / "fixtures" / "v2" / "validation")["benchmarks"]
 CORRECT = REPO / "tests" / "fixtures" / "v2" / "correct"
 
 
