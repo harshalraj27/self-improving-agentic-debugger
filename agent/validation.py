@@ -317,13 +317,21 @@ _PY_HARNESS = (
 )
 
 # C++: preflight with a harness-written probe, then build the candidate
+# (cpp_cases: with $3 set, a generated test harness that #includes the
+# candidate with its own main renamed is built instead; it holds only the
+# inputs, never the expected values)
 # (sanitizers; on failure a plain full compile+link decides whose fault it is),
 # then exec the candidate. The candidate never runs before RUN_START. All build
 # products live in a private per-run directory ($D).
-_CPP_HARNESS = r'''M="$1"; SRC="$2"
+_CPP_HARNESS = r'''M="$1"; SRC="$2"; H="$3"
 echo "$M HARNESS_START" >&2
 command -v g++ >/dev/null 2>&1 || { echo "$M TOOLCHAIN_MISSING" >&2; exit 0; }
 D=$(mktemp -d) || exit 0
+if [ -n "$H" ]; then
+  { printf '#define main agentdbg_candidate_main\n#include "%s"\n#undef main\n' "$SRC"; printf '%s\n' "$H"; } \
+    > "$D/validation_harness.cpp" || exit 0
+  SRC="$D/validation_harness.cpp"
+fi
 printf 'int main() { volatile int a[2] = {0, 1}; return a[0]; }\n' > "$D/validation_probe.cpp"
 g++ -fsanitize=address,undefined -o "$D/validation_probe" "$D/validation_probe.cpp" \
   || { echo "$M SANITIZER_BUILD_UNSUPPORTED" >&2; exit 0; }
@@ -335,6 +343,7 @@ if ! g++ -w -fsanitize=address,undefined -fno-omit-frame-pointer -o "$D/validati
   else echo "$M CANDIDATE_BUILD_FAILED" >&2; fi
   exit 0
 fi
+rm -f "$D/validation_harness.cpp"
 echo "$M RUN_START" >&2
 export ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1
 export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=0
@@ -405,6 +414,141 @@ def _values_equal(actual: Any, expected: Any, float_tolerance: bool) -> bool:
             for ek, ev in e_items
         )
     return actual == expected
+
+
+def decode(o: Any) -> Any:
+    """Inverse of encode() for the value types it describes.
+
+    Input comes from the candidate's process, so anything malformed raises
+    ValueError (treated as a mismatch, never as a pass).
+    """
+    if not isinstance(o, dict):
+        raise ValueError("not an encoded value")
+    kind, value = o.get("t"), o.get("v")
+    if kind == "none":
+        return None
+    if kind == "bool" and isinstance(value, bool):
+        return value
+    if kind == "int" and isinstance(value, str):
+        return int(value)
+    if kind == "float" and isinstance(value, str):
+        return float(value)
+    if kind == "str" and isinstance(value, str):
+        return value
+    if kind in ("tuple", "list") and isinstance(value, list):
+        items = [decode(item) for item in value]
+        return tuple(items) if kind == "tuple" else items
+    if kind == "dict" and isinstance(value, list):
+        result = {}
+        for pair in value:
+            if not isinstance(pair, list) or len(pair) != 2:
+                raise ValueError("bad dict item")
+            result[decode(pair[0])] = decode(pair[1])
+        return result
+    raise ValueError(f"cannot decode {kind!r}")
+
+
+def _python_eq(encoded_actual: Any, expected: Any, abs_tol: Optional[float]) -> bool:
+    """Compare like an imported test's assert: `==`, or `abs(actual - expected) < tol`."""
+    try:
+        actual = decode(encoded_actual)
+        if abs_tol is not None:
+            return bool(abs(actual - expected) < abs_tol)
+        return bool(actual == expected)
+    except Exception:  # undecodable, unhashable, non-numeric under tolerance, ...
+        return False
+
+
+def _json_same(actual: Any, expected: Any) -> bool:
+    """Structural equality that keeps bool, int and float apart (C++ results)."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(_json_same(a, e) for a, e in zip(actual, expected))
+    return actual == expected
+
+
+# Printing helpers for the generated C++ test harness: results are written as
+# JSON (bool, integers, floating point with 17 significant digits, strings,
+# nested vectors). Non-finite floats print as null.
+_CPP_PUT_SOURCE = r'''#include <cstdio>
+#include <string>
+#include <vector>
+namespace agentdbg_harness {
+inline void put(bool v) { std::fputs(v ? "true" : "false", stdout); }
+inline void put(int v) { std::printf("%d", v); }
+inline void put(long v) { std::printf("%ld", v); }
+inline void put(long long v) { std::printf("%lld", v); }
+inline void put(unsigned v) { std::printf("%u", v); }
+inline void put(unsigned long v) { std::printf("%lu", v); }
+inline void put(unsigned long long v) { std::printf("%llu", v); }
+inline void put(double v) {
+    if (v != v || v - v != 0) std::fputs("null", stdout); else std::printf("%.17g", v);
+}
+inline void put(float v) { put(static_cast<double>(v)); }
+inline void put(const std::string& s) {
+    std::fputc('"', stdout);
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { std::fputc('\\', stdout); std::fputc(c, stdout); }
+        else if (c < 0x20) std::printf("\\u%04x", c);
+        else std::fputc(c, stdout);
+    }
+    std::fputc('"', stdout);
+}
+inline void put(const char* s) { put(std::string(s)); }
+template <typename T> void put(const std::vector<T>& v);
+template <typename T> void put(const std::vector<T>& v) {
+    std::fputc('[', stdout);
+    bool first = true;
+    for (const auto& item : v) { if (!first) std::fputc(',', stdout); first = false; put(item); }
+    std::fputc(']', stdout);
+}
+}  // namespace agentdbg_harness
+'''
+
+
+def cpp_cases_harness(calls: List[str], token: str) -> str:
+    """Test harness for cpp_cases: calls the candidate's function on each input
+    and prints "<token> CASE <i> <json>" lines, then "<token> DONE <n>".
+
+    Contains the inputs (the call expressions) and a per-run token, never the
+    expected values. The sandbox harness prepends the #include of the candidate
+    with its main() renamed. Each result line is surrounded by newlines so
+    candidate output without a trailing newline cannot run into it.
+    """
+    body = []
+    for index, call in enumerate(calls):
+        body.append(
+            f"    {{ auto agentdbg_result = {call};\n"
+            f"      std::fputs(\"\\n{token} CASE {index} \", stdout);\n"
+            f"      agentdbg_harness::put(agentdbg_result); std::fputs(\"\\n\", stdout); std::fflush(stdout); }}"
+        )
+    body.append(f"    std::fputs(\"\\n{token} DONE {len(calls)}\\n\", stdout); std::fflush(stdout);")
+    return _CPP_PUT_SOURCE + "int main() {\n" + "\n".join(body) + "\n    return 0;\n}\n"
+
+
+def _cpp_case_results(stdout: str, token: str, count: int) -> Optional[List[Any]]:
+    """Results printed by the harness, or None if any are missing or garbled."""
+    results: Dict[int, Any] = {}
+    done = False
+    case_prefix, done_line = f"{token} CASE ", f"{token} DONE {count}"
+    for raw in stdout.splitlines():
+        line = raw.rstrip("\r")
+        if line == done_line:
+            done = True
+        elif line.startswith(case_prefix):
+            index_text, _, value_text = line[len(case_prefix):].partition(" ")
+            try:
+                index = int(index_text)
+                value = json.loads(value_text)
+            except ValueError:
+                return None
+            if index in results or not 0 <= index < count:
+                return None
+            results[index] = value
+    if not done or len(results) != count:
+        return None
+    return [results[i] for i in range(count)]
 
 
 def _tail(text: str, limit: int = 300) -> str:
@@ -498,6 +642,8 @@ class HiddenValidator:
                 return self._python_stdout(candidate)
             if kind == "cpp_stdout":
                 return self._cpp_stdout(candidate)
+            if kind == "cpp_cases":
+                return self._cpp_cases(candidate)
             return _unavailable(f"unknown validation kind {kind!r}")
         except Exception as exc:
             return _unavailable(f"validator error: {type(exc).__name__}: {exc}")
@@ -542,7 +688,8 @@ class HiddenValidator:
         if not isinstance(results, list) or len(results) != len(cases):
             return ValidationResult(False, BEHAVIOUR_MISMATCH)
 
-        float_tolerance = self._spec.get("compare") == "float"
+        compare = self._spec.get("compare")
+        float_tolerance = compare == "float"
         check_args = self._spec.get("check_args_unchanged", False)
         for case, args, result in zip(cases, inputs, results):
             if not isinstance(result, dict):
@@ -559,6 +706,12 @@ class HiddenValidator:
                 continue
             if "raised" in result:
                 return ValidationResult(False, BEHAVIOUR_MISMATCH)
+            if compare == "python_eq":
+                # Python `==` semantics (or abs(actual - expected) < abs_tol),
+                # mirroring an imported test's assert.
+                if not _python_eq(result.get("returned"), ast.literal_eval(case["return"]), case.get("abs_tol")):
+                    return ValidationResult(False, BEHAVIOUR_MISMATCH)
+                continue
             expected = encode(ast.literal_eval(case["return"]))
             if not _values_equal(result.get("returned"), expected, float_tolerance):
                 return ValidationResult(False, BEHAVIOUR_MISMATCH)
@@ -590,6 +743,42 @@ class HiddenValidator:
     def _cpp_stdout(self, candidate: Path) -> ValidationResult:
         nonce = secrets.token_hex(16)
         run = self._run(candidate, ["/bin/sh", "-c", _CPP_HARNESS, "sh", nonce, f"{_CONTAINER_DIR}/{candidate.name}"])
+        early = self._cpp_until_run(run, nonce)
+        if early is not None:
+            return early
+        if normalize_stdout(run.stdout) != normalize_stdout(self._spec["expected_stdout"]):
+            return ValidationResult(False, BEHAVIOUR_MISMATCH)
+        return ValidationResult(True)
+
+    def _cpp_cases(self, candidate: Path) -> ValidationResult:
+        cases = self._spec["cases"]
+        nonce, token = secrets.token_hex(16), secrets.token_hex(16)
+        harness = cpp_cases_harness([case["call"] for case in cases], token)
+        run = self._run(candidate, ["/bin/sh", "-c", _CPP_HARNESS, "sh", nonce,
+                                    f"{_CONTAINER_DIR}/{candidate.name}", harness])
+        early = self._cpp_until_run(run, nonce)
+        if early is not None:
+            return early
+        results = _cpp_case_results(run.stdout, token, len(cases))
+        if results is None:
+            return ValidationResult(False, BEHAVIOUR_MISMATCH)
+        for case, actual in zip(cases, results):
+            expected, tol = case["expected"], case.get("abs_tol")
+            if tol is not None:
+                ok = (isinstance(actual, (int, float)) and not isinstance(actual, bool)
+                      and abs(actual - expected) < tol)
+            else:
+                ok = _json_same(actual, expected)
+            if not ok:
+                return ValidationResult(False, BEHAVIOUR_MISMATCH)
+        return ValidationResult(True)
+
+    def _cpp_until_run(self, run: SandboxRun, nonce: str) -> Optional[ValidationResult]:
+        """Verdict for a C++ run that did not complete normally, else None.
+
+        Shared by cpp_stdout and cpp_cases: everything up to and including
+        the candidate's exit status; the caller then checks its output.
+        """
         if run.error is not None:
             return _unavailable(f"sandbox error: {run.error}")
         markers = _trusted_markers(run.stderr, nonce, _CPP_MARKERS, _CPP_FINAL)
@@ -620,6 +809,4 @@ class HiddenValidator:
             return ValidationResult(False, MEMORY_ERROR)
         if run.exit_code != 0:
             return ValidationResult(False, BEHAVIOUR_MISMATCH)
-        if normalize_stdout(run.stdout) != normalize_stdout(self._spec["expected_stdout"]):
-            return ValidationResult(False, BEHAVIOUR_MISMATCH)
-        return ValidationResult(True)
+        return None
