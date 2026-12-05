@@ -7,7 +7,7 @@ from typing import Any, Callable, Optional
 from agent import states
 from agent.llm_agent import query_debugger_with_usage
 from agent.memory import DEFAULT_MEMORY_PATH, DebuggingMemory
-from agent.prompts import SYSTEM_PROMPT, generate_user_prompt
+from agent.prompts import SYSTEM_PROMPT, generate_user_prompt_with_stats
 from agent.states import State, TransitionEvent
 from agent.telemetry import TelemetryTracer
 from agent.validation import (
@@ -202,14 +202,24 @@ class Agent:
                     past_fix = self._query_memory(self.last_run_result, language)
 
                     has_rag_hit = bool(past_fix)
-                    current_metadata = {"rag_memory_hit": has_rag_hit}
+
+                    # Only the prompt's copy of the execution output is bounded;
+                    # last_run_result keeps the full output.
+                    self._user_prompt, output_bounding = generate_user_prompt_with_stats(
+                        source_code, self.last_run_result, past_fix=past_fix)
+                    current_metadata = {
+                        "rag_memory_hit": has_rag_hit,
+                        # Per stream: full, retained and omitted character counts.
+                        "output_bounding": output_bounding,
+                        "output_truncated": any(s["truncated"] for s in output_bounding.values()),
+                        "prompt_chars": len(self._user_prompt),
+                    }
 
                     if has_rag_hit:
                         print("[EVALUATED] ChromaDB RAG hit — past trajectory found")
                     else:
                         print("[EVALUATED] Cold cache — querying base model")
 
-                    self._user_prompt = generate_user_prompt(source_code, self.last_run_result, past_fix=past_fix)
                     self._transition(TransitionEvent.CONTINUE)
 
                 case State.ACTION_SELECTED:
@@ -221,12 +231,16 @@ class Agent:
                     has_rag_hit = bool(self._query_memory(self.last_run_result, language))
 
                     current_metadata = {
+                        # The prompt as sent: execution output in it is already
+                        # bounded, so this never stores a multi-MB prompt.
                         "prompt": self._user_prompt,
                         "output": self._raw_llm_output,
                         "rag_memory_hit": has_rag_hit,
                         # Token counts reported by Ollama; None when not reported.
                         "prompt_tokens": llm_response.prompt_tokens,
                         "completion_tokens": llm_response.completion_tokens,
+                        # Warning only (see llm_agent.CONTEXT_SATURATION_TOKENS).
+                        "context_saturated": llm_response.context_saturated,
                     }
                     self._transition(TransitionEvent.CONTINUE)
 
