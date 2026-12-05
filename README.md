@@ -121,7 +121,7 @@ I built this in five layers, each replacing a simpler approach I tried first and
 
 **Docker sandboxing.** Running LLM-generated code directly on my own machine was a non-starter — a bad patch could do anything, and I had no way to bound that risk with a plain subprocess call. I isolated execution into transient containers (`python:3.11-slim`) with the network disabled, a 128MB memory ceiling, a non-root `sandbox_user`, and read-only volume mounts. I hit a specific bug while testing this on Windows: named-pipe connections to the Docker daemon would silently drop mid-execution (`ConnectionError` / `ReadTimeout`) on longer C++ compiles, crashing the run with no usable error message. I added a wrapper that catches that specific failure mode, force-kills the container, and maps it to a clean POSIX exit code `124` (timeout) instead of an unhandled exception.
 
-**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. This is the layer I validated most carefully: token efficiency went from 0.04 on a cache miss to 0.66 on a cache hit (a 16.5x improvement), and retries on repeat exceptions dropped from ~1.25 cycles to 1.0 (historical v1 suite results; see [Benchmarking](#benchmarking)).
+**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. This is the layer I validated most carefully: token efficiency went from 0.04 on a cache miss to 0.66 on a cache hit (a 16.5x improvement), and retries on repeat exceptions dropped from ~1.25 cycles to 1.0 (historical v1 suite results; see [Benchmarking](#benchmarking)). Those numbers came from the v1 setup, where the memory already held fixes for the same benchmarks; the first v3 run, with a fresh memory per run, did not show a measurable benefit, so the memory's effect is an open question rather than a result.
 
 **Async API gateway.** I originally ran this as a blocking CLI script — one debugging session at a time, no way to exercise concurrent load. I rebuilt the entry point as a FastAPI + Uvicorn service: each submission gets its own filesystem workspace, gets queued via `BackgroundTasks`, and the client gets back an immediate `202 Accepted` tracking token instead of blocking on the full debug loop.
 
@@ -188,7 +188,7 @@ On failure the agent sees only a generic message with a category (`BEHAVIOUR_MIS
 
 **Caveat:** HumanEval is widely used and very likely part of the model's training data, so v3 scores may be optimistic compared with unseen code.
 
-Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, runner regression checks and excluded outcomes in separate sections), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
+Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, plus runner regression checks and excluded outcomes for suites that have them, such as v2), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
 
 ### Results: suite v3 (commit `935affb`, run of 2026-12-05)
 
@@ -234,6 +234,9 @@ These numbers were produced by the v1 suite and the earlier evaluation code (sha
 | Name Crashes         | Reference faults, uninitialized variables (`NameError`)                          |
 | Type Inconsistencies | Multi-type concatenations, illegal primitive conversions (`TypeError`)           |
 | Boundary Exceptions  | Out-of-bounds iterable operations, key mapping misses (`IndexError`, `KeyError`) |
+| Logic Errors         | Wrong output caught by a failing assertion (most of suite v3: wrong operators, values or variables, missing or extra logic) |
+| Memory Errors (C++)  | Out-of-bounds reads/writes caught by AddressSanitizer/UBSan                      |
+| Non-termination      | Infinite loops and runaway recursion, stopped by the sandbox timeout             |
 
 ---
 
@@ -243,7 +246,7 @@ This is a research-focused MLOps artifact for studying agentic optimization beha
 
 - Multi-file architectural defects
 - Complex distributed deadlocks
-- Deep algorithmic or logical bugs where execution passes but semantic intent is broken
+- Logic bugs with no failing check: the agent needs an observable failure (an error, a failing assertion or a timeout). Where a program runs cleanly but is wrong, only hidden validation can catch it, and the agent then gets only a generic failure category (in v3 this worked for `is_equal_to_sum_even` but not for `is_bored`).
 
 ---
 
