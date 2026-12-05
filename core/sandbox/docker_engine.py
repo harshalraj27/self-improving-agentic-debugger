@@ -10,6 +10,7 @@ from docker.models.containers import Container
 from requests.exceptions import ReadTimeout, ConnectionError
 
 from core.runners.base import ExecutionResult
+from core.sandbox.sandbox_run import SandboxRun
 
 
 class DockerSandboxWrapper:
@@ -20,12 +21,14 @@ class DockerSandboxWrapper:
     def __init__(self) -> None:
         self.client: docker.DockerClient = docker.from_env()
 
-    def run_in_container(
+    def run(
         self,
         host_file_path: str,
         command: list[str],
         timeout: int = 5,
-    ) -> tuple[int, str, str, float]:
+    ) -> SandboxRun:
+        """Run `command` in a fresh container and report timeouts and Docker
+        errors separately from the process's own exit code."""
         resolved_file = Path(host_file_path).resolve()
         host_mount = str(resolved_file.parent)
         volumes: dict[str, dict[str, str]] = {
@@ -34,9 +37,11 @@ class DockerSandboxWrapper:
 
         container: Container | None = None
         start = time.perf_counter()
-        exit_code = 1
+        exit_code = -1
         stdout = ""
         stderr = ""
+        timed_out = False
+        error: str | None = None
 
         try:
             container = self.client.containers.run(
@@ -52,8 +57,16 @@ class DockerSandboxWrapper:
             exit_code = int(wait_result.get("StatusCode", 1))
             stdout = self._decode_logs(container, stdout=True, stderr=False)
             stderr = self._decode_logs(container, stdout=False, stderr=True)
-        except (ReadTimeout, ConnectionError, APIError):
-            exit_code = self._TIMEOUT_EXIT_CODE
+        except (ReadTimeout, ConnectionError, APIError) as exc:
+            # ReadTimeout: the wait exceeded `timeout`. ConnectionError is
+            # treated the same way (existing behaviour: on Windows the Docker
+            # named pipe can drop during long runs). APIError is a Docker
+            # infrastructure error, reported separately.
+            if isinstance(exc, APIError):
+                error = f"APIError: {exc}"
+            else:
+                timed_out = True
+            exit_code = -1
             if container is not None:
                 try:
                     stdout = self._decode_logs(container, stdout=True, stderr=False)
@@ -61,13 +74,27 @@ class DockerSandboxWrapper:
                 except Exception:
                     pass
                 self._kill_container(container)
-            if not stderr.strip():
-                stderr = f"Execution exceeded timeout of {timeout}s"
         finally:
             self._remove_container(container)
 
         runtime_ms = (time.perf_counter() - start) * 1000.0
-        return exit_code, stdout, stderr, runtime_ms
+        return SandboxRun(exit_code, stdout, stderr, runtime_ms, timed_out, error)
+
+    def run_in_container(
+        self,
+        host_file_path: str,
+        command: list[str],
+        timeout: int = 5,
+    ) -> tuple[int, str, str, float]:
+        """Legacy interface used by the runners; behaviour unchanged: timeouts,
+        connection drops and Docker API errors all map to exit code 124."""
+        result = self.run(host_file_path, command, timeout)
+        if result.timed_out or result.error is not None:
+            stderr = result.stderr
+            if not stderr.strip():
+                stderr = f"Execution exceeded timeout of {timeout}s"
+            return self._TIMEOUT_EXIT_CODE, result.stdout, stderr, result.runtime_ms
+        return result.exit_code, result.stdout, result.stderr, result.runtime_ms
 
     @staticmethod
     def _decode_logs(

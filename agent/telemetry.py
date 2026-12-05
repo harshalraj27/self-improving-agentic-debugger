@@ -59,6 +59,58 @@ class TelemetryTracer:
     def _estimate_tokens(payload: str) -> float:
         return len(payload) / 4.0
 
+    def _summarize_token_usage(self) -> Dict[str, Any]:
+        """Token counts across all LLM calls in this job.
+
+        Uses the counts Ollama reported (prompt_tokens / completion_tokens in
+        ACTION_SELECTED metadata). Where a count is missing, falls back to the
+        len/4 estimate for that field. token_count_source records which was used:
+        "ollama" (all reported), "estimated" (none reported), "mixed", or "none"
+        when there were no LLM calls.
+        """
+        prompt_tokens = 0.0
+        completion_tokens = 0.0
+        reported_fields = 0
+        estimated_fields = 0
+        llm_calls = 0
+
+        for event in self.trajectory:
+            if event.get("state") != "ACTION_SELECTED":
+                continue
+            llm_calls += 1
+            meta = event.get("metadata", {})
+
+            for count_key, text_key in (("prompt_tokens", "prompt"), ("completion_tokens", "output")):
+                count = meta.get(count_key)
+                if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                    value = float(count)
+                    reported_fields += 1
+                else:
+                    value = self._estimate_tokens(meta.get(text_key, ""))
+                    estimated_fields += 1
+
+                if count_key == "prompt_tokens":
+                    prompt_tokens += value
+                else:
+                    completion_tokens += value
+
+        if llm_calls == 0:
+            source = "none"
+        elif estimated_fields == 0:
+            source = "ollama"
+        elif reported_fields == 0:
+            source = "estimated"
+        else:
+            source = "mixed"
+
+        return {
+            "llm_calls": llm_calls,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "token_count_source": source,
+        }
+
     def _calculate_metrics_and_deltas(self, initial_code: str, final_code: str) -> Tuple[float, float]:
         total_tokens = 0.0
         for event in self.trajectory:
@@ -89,21 +141,45 @@ class TelemetryTracer:
         else:
             total_retry_cycles = 0
 
+        token_usage = self._summarize_token_usage()
+        if token_usage["total_tokens"] > 0.0:
+            code_change_per_1k_tokens = (delta_code_similarity / token_usage["total_tokens"]) * 1000.0
+        else:
+            code_change_per_1k_tokens = 0.0
+
         payload = {
             "job_id": self.job_id,
             "overall_metrics": {
                 "total_execution_time_ms": total_execution_time_ms,
                 "total_retry_cycles": total_retry_cycles,
                 "success": success,
-                "efficiency_score": efficiency_score
+                # Legacy score, unchanged formula: code change (1 - similarity)
+                # per 1k *estimated* (len/4) tokens. Kept so new runs stay
+                # comparable with earlier ones. It measures how much code changed
+                # per token, not token savings.
+                "efficiency_score": efficiency_score,
+                "estimated_tokens": total_tokens,
+                "code_change_ratio": delta_code_similarity,
+                # Same idea as the legacy score, but using token_usage below.
+                "code_change_per_1k_tokens": code_change_per_1k_tokens,
+                **token_usage,
             },
             "trajectory": self.trajectory
         }
         return payload
 
-    def finalize_trace(self, success: bool, initial_code: str, final_code: str) -> Path:
+    def finalize_trace(
+        self,
+        success: bool,
+        initial_code: str,
+        final_code: str,
+        extra_metrics: Optional[Dict[str, Any]] = None,
+    ) -> Path:
         total_tokens, delta_code_similarity = self._calculate_metrics_and_deltas(initial_code, final_code)
         document_payload = self._build_payload(success, total_tokens, delta_code_similarity)
+        if extra_metrics:
+            # e.g. suite, benchmark, category, validated, validation_category
+            document_payload["overall_metrics"].update(extra_metrics)
 
         base_dir = Path("data/telemetry")
         base_dir.mkdir(parents=True, exist_ok=True)
