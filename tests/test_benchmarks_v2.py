@@ -26,7 +26,7 @@ from agent.validation import (
     HiddenValidator,
     load_manifest,
 )
-from tests.conftest import local_executor
+from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
 BENCH = REPO / "data" / "benchmarks"
@@ -38,12 +38,22 @@ REGRESSION = sorted(n for n, s in MANIFEST.items() if s["category"] == "regressi
 
 
 def _validate(name: str, path: Path, timeout: int = 10):
-    return HiddenValidator(MANIFEST[name], executor=local_executor, timeout=timeout)(str(path))
+    return HiddenValidator(MANIFEST[name], executor=local_run, timeout=timeout)(str(path))
 
 
-def _params(names):
-    """C++ cases run the sandbox's shell and sanitizer commands: mark them."""
-    return [pytest.param(n, marks=pytest.mark.sandbox) if n.endswith(".cpp") else n for n in names]
+def _params(names, python_mark=pytest.mark.posix):
+    """C++ cases need /bin/sh and a sanitizer-capable g++ (sandbox). Python
+    validator cases go through the Linux validation harness (posix); Python
+    runner-only cases (python_mark=None) run everywhere."""
+    params = []
+    for n in names:
+        if n.endswith(".cpp"):
+            params.append(pytest.param(n, marks=pytest.mark.sandbox))
+        elif python_mark is not None:
+            params.append(pytest.param(n, marks=python_mark))
+        else:
+            params.append(n)
+    return params
 
 
 # --- suite structure -------------------------------------------------------
@@ -141,7 +151,8 @@ WRONG = {
 
 
 @pytest.mark.parametrize("filename,category", [
-    pytest.param(f, c, marks=pytest.mark.sandbox) if f.endswith(".cpp") else (f, c) for f, c in sorted(WRONG.items())
+    pytest.param(f, c, marks=pytest.mark.sandbox if f.endswith(".cpp") else pytest.mark.posix)
+    for f, c in sorted(WRONG.items())
 ])
 def test_wrong_fix_fails_with_expected_category(filename, category):
     name = filename.split("__")[0] + Path(filename).suffix
@@ -149,6 +160,7 @@ def test_wrong_fix_fails_with_expected_category(filename, category):
     assert (result.passed, result.category) == (False, category)
 
 
+@pytest.mark.posix
 def test_unfixed_timeout_01_is_a_validation_timeout():
     result = _validate("timeout_01.py", BENCH / "timeout_01.py", timeout=3)
     assert (result.passed, result.category) == (False, VALIDATION_TIMEOUT)
@@ -162,7 +174,7 @@ def test_unfixed_bound_4_is_a_memory_error_even_if_it_exits_zero():
 
 # --- runner regression set ---------------------------------------------------
 
-@pytest.mark.parametrize("name", _params(REGRESSION))
+@pytest.mark.parametrize("name", _params(REGRESSION, python_mark=None))
 def test_original_regression_benchmark_is_classified_as_expected(name, local_sandbox, tmp_path):
     result = run_runner_regression(BENCH / name, MANIFEST[name]["expected_original"], tmp_path)
     assert result["passed"], result

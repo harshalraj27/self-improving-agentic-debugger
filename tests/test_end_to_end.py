@@ -21,7 +21,8 @@ import agent.agent as agent_module
 import agent.evaluate as evaluate
 from agent.llm_agent import LLMResponse
 from agent.validation import HiddenValidator
-from tests.conftest import local_executor
+from core.sandbox.sandbox_run import SandboxRun
+from tests.conftest import local_executor, local_run
 from train.build_dataset import compile_trajectory_dataset
 
 REPO = Path(__file__).resolve().parent.parent
@@ -29,8 +30,8 @@ CORRECT = REPO / "tests" / "fixtures" / "v2" / "correct"
 
 
 def _tail_executor(host_file_path, command, timeout):
-    code, out, err, ms = local_executor(host_file_path, command, timeout)
-    return code, out[-4000:], err[-4000:], ms
+    r = local_run(host_file_path, command, timeout)
+    return SandboxRun(r.exit_code, r.stdout[-4000:], r.stderr[-4000:], r.runtime_ms, r.timed_out, r.error)
 
 
 def _capped_executor(host_file_path, command, timeout):

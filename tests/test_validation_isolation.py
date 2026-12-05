@@ -30,7 +30,8 @@ from agent.validation import (
     HiddenValidator,
     load_manifest,
 )
-from tests.conftest import local_executor
+from core.sandbox.sandbox_run import SandboxRun
+from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
 MANIFEST = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]
@@ -64,7 +65,7 @@ class _RecordingExecutor:
             "mount": mount,
             "mount_listing": sorted(p.name for p in mount.iterdir()),
         })
-        return 1, "", "", 0.0
+        return SandboxRun(1, "", "", 0.0)
 
 
 @pytest.mark.parametrize("name", VALIDATED)
@@ -125,13 +126,14 @@ def calculate_yield(parsed_sensor_inputs):
 '''
 
 
-def test_probe_inside_driver_process_cannot_find_expected_values(tmp_path):
-    dump = tmp_path / "probe_dump.txt"
+@pytest.mark.posix
+def test_probe_inside_driver_process_cannot_find_expected_values(tmp_path, shared_dir):
+    dump = shared_dir / "probe_dump.txt"
     candidate = tmp_path / "submitted.py"
     candidate.write_text(f"DUMP_PATH = {str(dump)!r}\n" + PROBE, encoding="utf-8")
 
     spec = MANIFEST["type_1.py"]
-    result = HiddenValidator(spec, executor=local_executor)(str(candidate))
+    result = HiddenValidator(spec, executor=local_run)(str(candidate))
     assert (result.passed, result.category) == (False, BEHAVIOUR_MISMATCH)
 
     text = dump.read_text(encoding="utf-8")

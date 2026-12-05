@@ -10,8 +10,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -27,37 +25,46 @@ from agent.validation import (
     load_manifest,
 )
 from core.runners.base import ExecutionResult
-from tests.conftest import local_executor
+from core.sandbox.sandbox_run import SandboxRun
+from tests.conftest import local_run
 
 REPO = Path(__file__).resolve().parent.parent
 MANIFEST = load_manifest("v2", REPO / "data" / "validation")["benchmarks"]
 CORRECT = REPO / "tests" / "fixtures" / "v2" / "correct"
 
 
-def _fixed(code, stdout="", stderr=""):
-    return lambda host, command, timeout: (code, stdout, stderr, 1.0)
+def _simulated(code, *, stdout_markers=(), stderr_markers=(), stdout="", stderr=""):
+    """Executor returning a fixed run. Markers are written with the nonce the
+    validator put in the harness command (argument 4: /bin/sh -c SCRIPT sh NONCE ...)."""
+    def executor(host, command, timeout):
+        nonce = command[4]
+        out = "".join(f"{nonce} {m}\n" for m in stdout_markers) + stdout
+        err = "".join(f"{nonce} {m}\n" for m in stderr_markers) + stderr
+        return SandboxRun(code, out, err, 1.0)
+    return executor
 
 
 # --- G1: checker failures are not blamed on the candidate --------------------
 
 def test_missing_interpreter_is_unavailable_not_a_wrong_fix():
-    result = HiddenValidator(MANIFEST["type_1.py"], executor=_fixed(127, "", "sh: python3: not found"))(
-        str(CORRECT / "type_1.py"))
+    # The harness started, but the Python checker never announced READY.
+    executor = _simulated(127, stdout_markers=["HARNESS_START"], stderr="sh: python3: not found")
+    result = HiddenValidator(MANIFEST["type_1.py"], executor=executor)(str(CORRECT / "type_1.py"))
     assert (result.passed, result.category) == (False, VALIDATION_UNAVAILABLE)
     assert "exit code 127" in result.detail and "python3: not found" in result.detail
 
 
+@pytest.mark.posix
 def test_checker_crash_before_loading_candidate_is_unavailable():
     """Replays the Windows failure: the checker's input was corrupted (an
     unescaped backslash path inside the JSON), so it crashed before loading
     the candidate. Before G1 this was reported as BEHAVIOUR_MISMATCH."""
 
     def corrupting_executor(host_file_path, command, timeout):
-        # Hand the corrupted input straight to the real checker process.
-        bad = command[4].replace("/app/", "C:\\Users\\Harshal Raj\\Temp\\")
-        proc = subprocess.run([sys.executable, "-I", "-c", command[3], bad], capture_output=True, text=True,
-                              timeout=timeout, cwd=str(Path(host_file_path).parent))
-        return proc.returncode, proc.stdout, proc.stderr, 1.0
+        # Run the real harness, with the JSON input corrupted the same way.
+        bad = list(command)
+        bad[-1] = bad[-1].replace('"function"', '"C:\\Users\\x"')
+        return local_run(host_file_path, bad, timeout)
 
     result = HiddenValidator(MANIFEST["bound_1.py"], executor=corrupting_executor)(str(CORRECT / "bound_1.py"))
     assert (result.passed, result.category) == (False, VALIDATION_UNAVAILABLE)
@@ -69,24 +76,27 @@ def test_checker_crash_before_loading_candidate_is_unavailable():
     "import sys\nsys.exit(0)\n",         # exits while being loaded
     "raise RuntimeError('boom')\n",      # crashes while being loaded
 ])
+@pytest.mark.posix
 def test_candidate_dying_during_load_is_still_its_fault(tmp_path, body):
     candidate = tmp_path / "candidate_src.py"
     candidate.write_text(body + "def calculate_yield(x):\n    return 0.0\n", encoding="utf-8")
-    result = HiddenValidator(MANIFEST["type_1.py"], executor=local_executor)(str(candidate))
+    result = HiddenValidator(MANIFEST["type_1.py"], executor=local_run)(str(candidate))
     assert (result.passed, result.category) == (False, BEHAVIOUR_MISMATCH)
     assert result.detail is None
 
 
 def test_python_stdout_missing_interpreter_is_unavailable():
-    result = HiddenValidator(MANIFEST["py_syntax.py"], executor=_fixed(127, "", "sh: 1: python3: not found"))(
-        str(CORRECT / "py_syntax.py"))
+    executor = _simulated(127, stderr_markers=["HARNESS_START"], stderr="sh: 1: python3: not found")
+    result = HiddenValidator(MANIFEST["py_syntax.py"], executor=executor)(str(CORRECT / "py_syntax.py"))
     assert (result.passed, result.category) == (False, VALIDATION_UNAVAILABLE)
 
 
+@pytest.mark.posix
 def test_python_stdout_candidate_exit_127_is_its_fault(tmp_path):
     candidate = tmp_path / "c.py"
-    candidate.write_text("import sys\nsys.exit(127)\n", encoding="utf-8")
-    result = HiddenValidator(MANIFEST["py_syntax.py"], executor=local_executor)(str(candidate))
+    candidate.write_text("import sys\nsys.stderr.write('sh: python3: not found\\n')\nsys.exit(127)\n",
+                         encoding="utf-8")
+    result = HiddenValidator(MANIFEST["py_syntax.py"], executor=local_run)(str(candidate))
     assert (result.passed, result.category) == (False, BEHAVIOUR_MISMATCH)
 
 
@@ -102,8 +112,9 @@ def test_executor_exception_keeps_its_reason():
 
 
 def test_sanitizer_build_failure_keeps_its_reason():
-    result = HiddenValidator(MANIFEST["bound_3.cpp"], executor=_fixed(97, "", "cannot find -lasan"))(
-        str(CORRECT / "bound_3.cpp"))
+    executor = _simulated(0, stderr="/usr/bin/ld: cannot find -lasan\n",
+                          stderr_markers=["HARNESS_START", "SANITIZER_BUILD_UNSUPPORTED"])
+    result = HiddenValidator(MANIFEST["bound_3.cpp"], executor=executor)(str(CORRECT / "bound_3.cpp"))
     assert result.category == VALIDATION_UNAVAILABLE and "-lasan" in result.detail
 
 
@@ -141,9 +152,10 @@ def test_detail_goes_to_the_trace_but_never_to_the_prompt(monkeypatch, tmp_path,
 
 
 def test_candidate_that_does_not_compile_is_its_fault():
-    # Exit 98: sanitizer build failed AND a plain syntax check failed.
-    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=_fixed(98, "", "error: expected '}'"))(
-        str(CORRECT / "cpp_syntax.cpp"))
+    # Sanitizer build failed AND the plain full build failed.
+    executor = _simulated(0, stderr="error: expected '}'\n",
+                          stderr_markers=["HARNESS_START", "CANDIDATE_BUILD_START", "CANDIDATE_BUILD_FAILED"])
+    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=executor)(str(CORRECT / "cpp_syntax.cpp"))
     assert (result.passed, result.category, result.detail) == (False, BEHAVIOUR_MISMATCH, None)
 
 
@@ -151,5 +163,5 @@ def test_candidate_that_does_not_compile_is_its_fault():
 def test_real_compile_error_is_not_reported_as_missing_sanitizers(tmp_path):
     broken = tmp_path / "broken.cpp"
     broken.write_text("int main() {\n    return 0;\n", encoding="utf-8")
-    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=local_executor)(str(broken))
+    result = HiddenValidator(MANIFEST["cpp_syntax.cpp"], executor=local_run)(str(broken))
     assert (result.passed, result.category) == (False, BEHAVIOUR_MISMATCH)
