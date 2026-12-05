@@ -121,11 +121,11 @@ I built this in five layers, each replacing a simpler approach I tried first and
 
 **Docker sandboxing.** Running LLM-generated code directly on my own machine was a non-starter — a bad patch could do anything, and I had no way to bound that risk with a plain subprocess call. I isolated execution into transient containers (`python:3.11-slim`) with the network disabled, a 128MB memory ceiling, a non-root `sandbox_user`, and read-only volume mounts. I hit a specific bug while testing this on Windows: named-pipe connections to the Docker daemon would silently drop mid-execution (`ConnectionError` / `ReadTimeout`) on longer C++ compiles, crashing the run with no usable error message. I added a wrapper that catches that specific failure mode, force-kills the container, and maps it to a clean POSIX exit code `124` (timeout) instead of an unhandled exception.
 
-**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. This is the layer I validated most carefully: token efficiency went from 0.04 on a cache miss to 0.66 on a cache hit (a 16.5x improvement), and retries on repeat exceptions dropped from ~1.25 cycles to 1.0 (historical v1 suite results; see [Benchmarking](#benchmarking)). Those numbers came from the v1 setup, where the memory already held fixes for the same benchmarks; the first v3 run, with a fresh memory per run, did not show a measurable benefit, so the memory's effect is an open question rather than a result.
+**Vector memory (RAG cache).** Without memory, every recurring exception — the same `IndexError` pattern showing up across different test files, for instance — triggered a full multi-turn debugging loop from scratch every time. I indexed each resolved exception's `stderr` output alongside its working patch into ChromaDB using `all-MiniLM-L6-v2` embeddings, gated by a cosine similarity threshold of ≤ 0.55 so a weak match doesn't get injected as if it were relevant context. My first measurements showed a large gain here, but they reused a memory that already held fixes for the same programs. With a fresh memory per evaluation run I haven't measured a clear benefit yet, so I treat the memory's effect as an open question.
 
 **Async API gateway.** I originally ran this as a blocking CLI script — one debugging session at a time, no way to exercise concurrent load. I rebuilt the entry point as a FastAPI + Uvicorn service: each submission gets its own filesystem workspace, gets queued via `BackgroundTasks`, and the client gets back an immediate `202 Accepted` tracking token instead of blocking on the full debug loop.
 
-**Telemetry.** Early on I was eyeballing print statements to judge whether a run was making progress, which made it impossible to compare runs systematically or spot which exception types were expensive. `agent/telemetry.py` now tracks per-job latency, code mutation magnitude (sequence similarity between the input and patched code, via `difflib.SequenceMatcher`), and the token efficiency score described above — this is what the evaluation suite aggregates into `evaluation_report.md`.
+**Telemetry.** Early on I was eyeballing print statements to judge whether a run was making progress, which made it impossible to compare runs systematically or spot which exception types were expensive. `agent/telemetry.py` now tracks per-job latency, code mutation magnitude (sequence similarity between the input and patched code, via `difflib.SequenceMatcher`), and a token efficiency score (see [Telemetry & Metrics](#telemetry--metrics)) — this is what the evaluation suite aggregates into `evaluation_report.md`.
 
 **Fine-tuning pipeline.** Once enough successful trajectories were logged, I built `train/build_dataset.py` to convert them into chat-format (`messages`) JSONL, and `train/fine_tune.py` to run LoRA fine-tuning on `Qwen2.5-Coder-1.5B` (targeting `q_proj`/`v_proj`/`k_proj`/`o_proj`, with bf16/fp16 precision and gradient checkpointing) so it stays runnable on a single consumer GPU.
 
@@ -167,62 +167,40 @@ Code Change per 1k Tokens = (ΔCode Similarity / total_tokens) × 1000
 
 `evaluate.py` copies each benchmark program into a scratch directory, runs the agent on the programs one at a time (in filename order), aggregates telemetry, and compiles reports with visualization scatter plots. Each evaluation run uses a new, empty vector memory under `data/evaluation_memory/`, separate from the `data/chroma_db/` store used by the CLI and API, so fixes stored by earlier runs cannot carry over. The suite stops with an error if `data/benchmarks/` is empty.
 
-### Benchmark suites
+### Benchmark
 
-| Suite | Where | Success criterion |
-| ----- | ----- | ----------------- |
-| **v1** (historical) | commit `1d13c25` | process exit code 0 |
-| **v2** (retired) | 18 hand-written programs, kept as validator test fixtures in `tests/fixtures/v2/` | hidden correctness validation |
-| **v3** (current) | `data/benchmarks/` (`SUITE_VERSION`): 40 tasks from HumanEvalFix | hidden correctness validation |
+40 bug-fixing tasks (20 Python, 20 C++) from [HumanEvalFix](https://huggingface.co/datasets/bigcode/humanevalpack) (MIT licence; Muennighoff et al., *OctoPack*, 2023), drawn at random with a fixed seed from a pinned dataset revision. `tools/import_humanevalfix.py` rebuilds the files and hidden tests from the two dataset files.
 
-Results from different suites are never combined. v1 and v2 results are historical.
+Each file holds the task's docstring, the buggy function and the dataset's small example test; that is what the agent runs and sees fail. A fix counts only if it passes the dataset's **full** test set, which the agent never sees:
 
-**v3** is a fixed, reproducible sample of [HumanEvalFix](https://huggingface.co/datasets/bigcode/humanevalpack) (HumanEvalPack, MIT licence; Muennighoff et al., *OctoPack*, 2023): 20 Python and 20 C++ tasks drawn with seed `20261205` from dataset revision `9a41762f`, among tasks that have a visible example test (C++: and need no Boost). `tools/import_humanevalfix.py` regenerates the files, the manifest and the reference fixtures from the two pinned dataset files; the manifest records the dataset revision, file hashes and selected task ids.
+- **Python:** the patched function is called on each hidden input in a separate process; the host compares the results.
+- **C++:** a generated harness calls the patched function on each hidden input under AddressSanitizer/UBSan; the host compares the printed results.
 
-Each benchmark file contains the task's docstring, the **buggy** function and the dataset's visible example test, which is what the agent runs and sees fail (for two C++ tasks, `is_bored` and `is_equal_to_sum_even`, the example test does not catch the bug: the program exits 0 and only hidden validation fails it). A fix counts only if it passes the dataset's **full** test set, converted into hidden cases in `data/validation/v3/manifest.json`:
+On failure the agent only gets a generic category (`BEHAVIOUR_MISMATCH`, `MEMORY_ERROR`, `MISSING_ENTRY_POINT`, `VALIDATION_TIMEOUT`). Expected values never enter the sandbox. Each run writes its report, `run_info.json` and telemetry to `results/<suite>/<timestamp>_<commit>/`.
 
-- **Python:** the patched function is called on each hidden input in an isolated child process and its return value is compared on the host with Python `==` semantics (or `abs(actual - expected) < tolerance` where the dataset's assert uses one).
-- **C++:** a generated harness includes the candidate (its own `main` renamed), calls the function on each hidden input under AddressSanitizer/UBSan and prints the results; the host compares them with the expected values.
+### Results
 
-On failure the agent sees only a generic message with a category (`BEHAVIOUR_MISMATCH`, `MEMORY_ERROR`, `MISSING_ENTRY_POINT`, `VALIDATION_TIMEOUT`) and keeps debugging. Expected values never enter the sandbox: each validation run mounts a fresh temporary folder holding only a copy of the candidate, the inputs are passed to the harness, and all comparisons happen on the host.
-
-**Caveat:** HumanEval is widely used and very likely part of the model's training data, so v3 scores may be optimistic compared with unseen code.
-
-Each run writes `results/<suite>/<timestamp>_<commit>/` with the report (validated convergence, plus runner regression checks and excluded outcomes for suites that have them, such as v2), `run_info.json` (suite and manifest hashes, commit, counts) and the raw telemetry.
-
-### Results: suite v3 (commit `935affb`, run of 2026-12-05)
-
-One run on WSL2 + Docker with `qwen2.5-coder:7b` (Q4_K_M) via Ollama, temperature 0, up to 5 repair attempts per task, fresh vector memory. A task counts as fixed only if the patched program passes the task's full hidden test set.
+One run with `qwen2.5-coder:7b` (Q4_K_M) via Ollama, temperature 0, up to 5 repair attempts per task, fresh memory:
 
 | | Fixed (hidden tests pass) | Reached exit code 0 |
 | --- | --- | --- |
 | Python | 17/20 (85%) | 17/20 |
 | C++ | 13/20 (65%) | 14/20 |
-| **Total** | **30/40 (75.0%)** | 31/40 (77.5%) |
+| **Total** | **30/40 (75.0%)** | 31/40 |
 
-- 29 of the 30 fixes came from the first patch (`filter_by_prefix` took two); average 2.02 repair cycles and 2,194 tokens per task (prompt + completion, as reported by Ollama).
-- 9 tasks never passed their visible example test within 5 attempts (Python: `odd_count`, `maximum`, `cycpattern_check`; C++: `prime_fib`, `is_multiply_prime`, `is_happy`, `get_row`, `f`, `fix_spaces`).
-- `is_bored` (C++) reached exit code 0 on every attempt but never passed hidden validation. `is_equal_to_sum_even`, whose visible example misses the bug, was fixed from the generic validation feedback alone.
-- **Not comparable** with published HumanEvalFix scores (usually a single attempt without execution feedback) or with the v1/v2 numbers. HumanEval is likely in the model's training data, so results on unseen code may be lower. This run did not show a benefit from the vector memory (cache hits averaged 2.09 cycles vs 1.67 for misses, on different tasks); the cache-hit/miss split in the report is descriptive only.
+29 of the 30 fixes came from the first patch. Most failures never got the example test to pass; one (`is_bored`) ran cleanly but stayed wrong. These numbers aren't comparable with published HumanEvalFix scores (usually one attempt, no execution feedback), and HumanEval is likely in the model's training data, so results on unseen code may be lower.
 
-### Historical Sample Report (suite v1, commit `1d13c25`, success = exit code 0)
+### Improvements over the previous version
 
-These numbers were produced by the v1 suite and the earlier evaluation code (shared persistent memory, estimated tokens, no correctness check). They are not comparable with v2 or v3 results.
+The earlier README reported 88.89% on 18 programs I wrote myself, counting any patch that exited with code 0 as a fix. I reworked the evaluation so the number means something:
 
-**High-Level Performance** *(n = 18 test scripts)*
-
-| Metric                          | Value       |
-| ------------------------------- | ----------- |
-| Overall System Convergence Rate | 88.89%      |
-| Average Python Latency          | 3705.14 ms  |
-| Average C++ Latency             | 62187.46 ms |
-
-**RAG Cache Impact**
-
-| Metric                             | Cache Hits  | Cache Misses |
-| ----------------------------------- | ----------- | ------------ |
-| Average Retry Loop Allocation      | 1.00 cycles | 1.25 cycles  |
-| Token Expenditure Efficiency Score | 0.66        | 0.04         |
+- **Correctness, not exit code 0.** Fixes are checked against hidden tests; on my own programs this caught patches that ran cleanly but were wrong.
+- **A public, reproducible benchmark** instead of my own programs.
+- **Clean measurements.** Each run starts with an empty memory (it used to reuse one that already held these fixes), and token counts come from Ollama instead of a `len/4` estimate.
+- **Only verified fixes are kept** in memory and in the fine-tuning data.
+- **Bounded prompts.** A program printing 121 MB crashed Ollama, and long prompts were silently cut to the server's default context; output is now trimmed with an explicit marker and every call sets an 8k context.
+- **More robust sandboxing.** Timeouts and Docker errors are reported separately from exit codes, and an Ollama or Docker failure on one task no longer aborts the whole run.
+- **A test suite** (about 485 tests) covering validation, the agent loop and the evaluation.
 
 ---
 
@@ -234,7 +212,7 @@ These numbers were produced by the v1 suite and the earlier evaluation code (sha
 | Name Crashes         | Reference faults, uninitialized variables (`NameError`)                          |
 | Type Inconsistencies | Multi-type concatenations, illegal primitive conversions (`TypeError`)           |
 | Boundary Exceptions  | Out-of-bounds iterable operations, key mapping misses (`IndexError`, `KeyError`) |
-| Logic Errors         | Wrong output caught by a failing assertion (most of suite v3: wrong operators, values or variables, missing or extra logic) |
+| Logic Errors         | Wrong output caught by a failing assertion (wrong operators, values or variables, missing or extra logic) |
 | Memory Errors (C++)  | Out-of-bounds reads/writes caught by AddressSanitizer/UBSan                      |
 | Non-termination      | Infinite loops and runaway recursion, stopped by the sandbox timeout             |
 
@@ -246,7 +224,7 @@ This is a research-focused MLOps artifact for studying agentic optimization beha
 
 - Multi-file architectural defects
 - Complex distributed deadlocks
-- Logic bugs with no failing check: the agent needs an observable failure (an error, a failing assertion or a timeout). Where a program runs cleanly but is wrong, only hidden validation can catch it, and the agent then gets only a generic failure category (in v3 this worked for `is_equal_to_sum_even` but not for `is_bored`).
+- Logic bugs with no failing check: the agent needs an observable failure (an error, a failing assertion or a timeout). Where a program runs cleanly but is wrong, only hidden validation can catch it, and the agent then gets only a generic failure category (in the latest evaluation this worked for `is_equal_to_sum_even` but not for `is_bored`).
 
 ---
 
@@ -272,11 +250,11 @@ agentic-debugger/
 │   ├── build_dataset.py    # Trajectory filtering & chat-format JSONL compiler
 │   └── fine_tune.py        # PEFT LoRA Hugging Face training harness
 ├── tools/
-│   └── import_humanevalfix.py # Rebuilds benchmark suite v3 from the pinned dataset
+│   └── import_humanevalfix.py # Rebuilds the benchmark from the pinned dataset
 ├── tests/                  # pytest suite (no Docker or Ollama required)
 ├── data/
-│   ├── benchmarks/         # Benchmark suite v3 (40 HumanEvalFix tasks + SUITE_VERSION)
-│   ├── validation/v3/      # Hidden correctness specs (never mounted into a sandbox)
+│   ├── benchmarks/         # 40 HumanEvalFix tasks + SUITE_VERSION
+│   ├── validation/         # Hidden correctness specs (never mounted into a sandbox)
 │   ├── evaluation_scratch/ # Isolated runtime temporary directories (generated)
 │   ├── evaluation_memory/  # Fresh vector memory per evaluation run (generated)
 │   ├── telemetry/          # Serialized JSON trajectory logs (generated)
@@ -286,7 +264,7 @@ agentic-debugger/
 │   └── patched_qwen_lora/  # LoRA checkpoints & weights (generated)
 ├── results/<suite>/        # Per-run reports, run_info.json and telemetry (generated)
 ├── requirements.txt
-├── requirements-dev.txt    # Adds pytest and httpx for the test suite
+├── requirements-dev.txt    # Adds pytest, httpx and pyarrow (tests and tools)
 └── app.py                  # Async FastAPI web gateway
 ```
 
@@ -327,7 +305,7 @@ docker build -t agentic-sandbox:latest core/sandbox
 
 ### 2. Benchmarks
 
-The 40 benchmark programs of suite v3 are included in `data/benchmarks/`, and their hidden specifications in `data/validation/v3/`. The evaluation suite stops with an error if the folder is empty, if `SUITE_VERSION` is missing, or if the files and the manifest disagree. To regenerate them, download the two pinned parquet files named in `tools/import_humanevalfix.py`, install the dev requirements and run `python tools/import_humanevalfix.py PYTHON_PARQUET CPP_PARQUET`.
+The 40 benchmark programs are included in `data/benchmarks/`, and their hidden specifications in `data/validation/`. The evaluation suite stops with an error if the folder is empty, if `SUITE_VERSION` is missing, or if the files and the manifest disagree. To regenerate them, download the two pinned parquet files named in `tools/import_humanevalfix.py`, install the dev requirements and run `python tools/import_humanevalfix.py PYTHON_PARQUET CPP_PARQUET`.
 
 ### 3. Run the Evaluation Suite
 
@@ -337,7 +315,7 @@ Runs the FSM across all 40 benchmarks in Docker, each with hidden validation, co
 python -m agent.evaluate
 ```
 
-Outputs: `results/v3/<timestamp>_<commit>/` containing `evaluation_report.md`, `run_info.json`, `analytics_chart.png` and the run's telemetry. The latest report and chart are also copied to the repository root.
+Outputs: `results/<suite>/<timestamp>_<commit>/` containing `evaluation_report.md`, `run_info.json`, `analytics_chart.png` and the run's telemetry. The latest report and chart are also copied to the repository root.
 
 ### 4. Start the Web Gateway
 

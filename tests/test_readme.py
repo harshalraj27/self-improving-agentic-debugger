@@ -37,8 +37,11 @@ def test_dataset_format_is_not_called_sharegpt():
     assert '"messages"' in build and '"role"' in build
 
 
-def test_performance_claims_are_unchanged():
-    """No new experiment has been run, so the reported numbers must stay as they were."""
-    for claim in ("88.89%", "3705.14 ms", "62187.46 ms", "1.00 cycles", "1.25 cycles",
-                  "| 0.66 ", "| 0.04 ", "16.5x"):
-        assert claim in README, claim
+def test_reported_results_match_the_latest_evaluation():
+    """Results come from the evaluation of commit 935affb (2026-12-05), 30/40
+    tasks validated; the earlier exit-code-based numbers are no longer reported
+    as results (only mentioned as what the previous version claimed)."""
+    assert "**30/40 (75.0%)**" in README
+    assert "17/20 (85%)" in README and "13/20 (65%)" in README
+    for old_claim in ("16.5x", "| 0.66 ", "62187.46 ms"):
+        assert old_claim not in README, old_claim
