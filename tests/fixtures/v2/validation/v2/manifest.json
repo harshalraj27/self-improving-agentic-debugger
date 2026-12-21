@@ -1,0 +1,141 @@
+{
+  "suite": "v2",
+  "description": "Hidden correctness specifications for benchmark suite v2. Read only by the host-side validator; never mounted into a sandbox or shown to the agent. Python values are written as Python literals and parsed with ast.literal_eval.",
+  "benchmarks": {
+    "bound_1.py": {
+      "category": "validated",
+      "kind": "python_cases",
+      "function": "process_config",
+      "compare": "exact",
+      "check_args_unchanged": true,
+      "cases": [
+        {"args": "[{'metadata': {'id': 1042, 'settings': {'theme': 'dark', 'notifications': True}}}]", "return": "None"},
+        {"args": "[{'metadata': {'id': 7, 'settings': {'permissions': {'read': True}}}}]", "return": "None"},
+        {"args": "[{'metadata': {'id': 8, 'settings': {'theme': 'light', 'permissions': {'admin_level': 3}}}}]", "return": "3"},
+        {"args": "[{'metadata': {'id': 9, 'settings': {'permissions': {'admin_level': 'superuser', 'read': True}}}}]", "return": "'superuser'"},
+        {"args": "[{'metadata': {'id': 10, 'settings': {'permissions': {'admin_level': 0}}}}]", "return": "0"}
+      ]
+    },
+    "type_1.py": {
+      "category": "validated",
+      "kind": "python_cases",
+      "function": "calculate_yield",
+      "compare": "float",
+      "check_args_unchanged": true,
+      "cases": [
+        {"args": "[['12', '45', '98', 'invalid_string_float']]", "return": "13.45"},
+        {"args": "[['0']]", "return": "1.45"},
+        {"args": "[['-2.5', 'x']]", "return": "-1.05"},
+        {"args": "[['1e3']]", "return": "1001.45"},
+        {"args": "[['1', '2', '3']]", "return": "2.45"},
+        {"args": "[['10', 'not_a_number']]", "return": "11.45"},
+        {"args": "[['abc', '12']]", "raises": "ValueError"},
+        {"args": "[['', '1']]", "raises": "ValueError"}
+      ]
+    },
+    "type_2.py": {
+      "category": "validated",
+      "kind": "python_cases",
+      "function": "cache_session_states",
+      "compare": "exact",
+      "check_args_unchanged": true,
+      "cases": [
+        {"args": "[['auth_token_a', 'auth_token_b'], 'Session_Active_01']", "return": "{('auth_token_a', 'auth_token_b'): 'Session_Active_01'}"},
+        {"args": "[['b', 'a'], 'S2']", "return": "{('b', 'a'): 'S2'}"},
+        {"args": "[['dup', 'dup', 'x'], {'id': 7}]", "return": "{('dup', 'dup', 'x'): {'id': 7}}"},
+        {"args": "[['only'], None]", "return": "{('only',): None}"}
+      ]
+    },
+    "timeout_01.py": {
+      "category": "validated",
+      "kind": "python_cases",
+      "function": "process_event_loop",
+      "compare": "exact",
+      "check_args_unchanged": true,
+      "cases": [
+        {"args": "[['a', 'b', 'c']]", "return": "['a', 'b', 'c']"},
+        {"args": "[[]]", "return": "[]"},
+        {"args": "[[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]", "return": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]"},
+        {"args": "[['dup', 'dup']]", "return": "['dup', 'dup']"}
+      ]
+    },
+    "py_type_error.py": {
+      "category": "validated",
+      "kind": "python_cases",
+      "function": "build_label",
+      "compare": "exact",
+      "check_args_unchanged": true,
+      "cases": [
+        {"args": "[3]", "return": "'items: 3'"},
+        {"args": "[0]", "return": "'items: 0'"},
+        {"args": "[42]", "return": "'items: 42'"},
+        {"args": "[-7]", "return": "'items: -7'"}
+      ]
+    },
+    "py_syntax.py": {
+      "category": "validated",
+      "kind": "python_stdout",
+      "expected_stdout": "syntax check failed"
+    },
+    "bound_3.cpp": {
+      "category": "validated",
+      "kind": "cpp_stdout",
+      "expected_stdout": "Metric: 104"
+    },
+    "bound_4.cpp": {
+      "category": "validated",
+      "kind": "cpp_stdout",
+      "expected_stdout": "999 20 30"
+    },
+    "cpp_syntax.cpp": {
+      "category": "validated",
+      "kind": "cpp_stdout",
+      "expected_stdout": "syntax benchmark"
+    },
+    "timeout_03.cpp": {
+      "category": "validated",
+      "kind": "cpp_stdout",
+      "expected_stdout": "Processing packet ID: 1\nProcessing packet ID: 2\nProcessing packet ID: 3"
+    },
+    "type_03.cpp": {
+      "category": "validated",
+      "kind": "cpp_stdout",
+      "expected_stdout": "Leaked Value: 42"
+    },
+    "type_04.cpp": {
+      "category": "regression",
+      "reason": "Runner test: compile-failure isolation. No intended repaired behaviour.",
+      "expected_original": {"stage": "Compilation"}
+    },
+    "cpp_type_mismatch.cpp": {
+      "category": "regression",
+      "reason": "Score value undefined; main returns it as the exit code.",
+      "expected_original": {"stage": "Compilation"}
+    },
+    "bound_2.py": {
+      "category": "regression",
+      "reason": "Function computes no defined result.",
+      "expected_original": {"stage": "Execution", "stderr_contains": "IndexError"}
+    },
+    "timeout_02.py": {
+      "category": "regression",
+      "reason": "Recursion stress test with no defined result.",
+      "expected_original": {"stage": "Execution", "stderr_contains": "RecursionError"}
+    },
+    "cpp_runtime.cpp": {
+      "category": "regression",
+      "reason": "Null dereference with no value to print.",
+      "expected_original": {"stage": "Execution"}
+    },
+    "timeout_04.cpp": {
+      "category": "regression",
+      "reason": "Correct step size undefined.",
+      "expected_original": {"stage": "timeout"}
+    },
+    "py_runtime_logic.py": {
+      "category": "regression",
+      "reason": "Behaviour at the undefined i=2 division is not established by the source.",
+      "expected_original": {"stage": "Execution", "stderr_contains": "ZeroDivisionError"}
+    }
+  }
+}

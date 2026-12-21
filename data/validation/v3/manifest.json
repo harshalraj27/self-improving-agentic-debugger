@@ -1,0 +1,1813 @@
+{
+  "suite": "v3",
+  "description": "Hidden correctness specifications for benchmark suite v3: 20 Python and 20 C++ tasks from HumanEvalFix. Read only by the host-side validator; never mounted into a sandbox or shown to the agent. Python values are Python literals (ast.literal_eval); C++ expected values are JSON.",
+  "dataset": {
+    "name": "bigcode/humanevalpack",
+    "revision": "9a41762f73a8cb23bb5811b73d5aab164efcf378",
+    "license": "MIT",
+    "files_sha256": {
+      "python": "ed5f15d789156e21222bfcd556c425a39042355c84ae1e8b058abd6a3d7f8075",
+      "cpp": "fd2eed15063bf883952fb3b0a23a372eeaa9b9e58932a496667a0c2595145779"
+    }
+  },
+  "selection": {
+    "seed": 20261205,
+    "per_language": 20,
+    "rule": "visible example test present; C++ without Boost",
+    "python": {
+      "eligible": 158,
+      "task_ids": [
+        "Python/2",
+        "Python/7",
+        "Python/10",
+        "Python/14",
+        "Python/22",
+        "Python/27",
+        "Python/42",
+        "Python/43",
+        "Python/48",
+        "Python/65",
+        "Python/67",
+        "Python/113",
+        "Python/114",
+        "Python/118",
+        "Python/119",
+        "Python/120",
+        "Python/123",
+        "Python/131",
+        "Python/151",
+        "Python/154"
+      ]
+    },
+    "cpp": {
+      "eligible": 156,
+      "task_ids": [
+        "CPP/13",
+        "CPP/24",
+        "CPP/29",
+        "CPP/39",
+        "CPP/45",
+        "CPP/63",
+        "CPP/66",
+        "CPP/71",
+        "CPP/72",
+        "CPP/75",
+        "CPP/80",
+        "CPP/87",
+        "CPP/91",
+        "CPP/106",
+        "CPP/118",
+        "CPP/123",
+        "CPP/131",
+        "CPP/138",
+        "CPP/140",
+        "CPP/152"
+      ]
+    }
+  },
+  "benchmarks": {
+    "hef_cpp_013_greatest_common_divisor.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/13",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "greatest_common_divisor",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "greatest_common_divisor(3, 7)",
+          "expected": 1
+        },
+        {
+          "call": "greatest_common_divisor(10, 15)",
+          "expected": 5
+        },
+        {
+          "call": "greatest_common_divisor(49, 14)",
+          "expected": 7
+        },
+        {
+          "call": "greatest_common_divisor(144, 60)",
+          "expected": 12
+        }
+      ]
+    },
+    "hef_cpp_024_largest_divisor.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/24",
+        "bug_type": "operator misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "largest_divisor",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "largest_divisor(3)",
+          "expected": 1
+        },
+        {
+          "call": "largest_divisor(7)",
+          "expected": 1
+        },
+        {
+          "call": "largest_divisor(10)",
+          "expected": 5
+        },
+        {
+          "call": "largest_divisor(100)",
+          "expected": 50
+        },
+        {
+          "call": "largest_divisor(49)",
+          "expected": 7
+        }
+      ]
+    },
+    "hef_cpp_029_filter_by_prefix.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/29",
+        "bug_type": "function misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "filter_by_prefix",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "filter_by_prefix({}, \"john\")",
+          "expected": []
+        },
+        {
+          "call": "filter_by_prefix({\"xxx\", \"asd\", \"xxy\", \"john doe\", \"xxxAAA\", \"xxx\"}, \"xxx\")",
+          "expected": [
+            "xxx",
+            "xxxAAA",
+            "xxx"
+          ]
+        }
+      ]
+    },
+    "hef_cpp_039_prime_fib.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/39",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "prime_fib",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "prime_fib(1)",
+          "expected": 2
+        },
+        {
+          "call": "prime_fib(2)",
+          "expected": 3
+        },
+        {
+          "call": "prime_fib(3)",
+          "expected": 5
+        },
+        {
+          "call": "prime_fib(4)",
+          "expected": 13
+        },
+        {
+          "call": "prime_fib(5)",
+          "expected": 89
+        },
+        {
+          "call": "prime_fib(6)",
+          "expected": 233
+        },
+        {
+          "call": "prime_fib(7)",
+          "expected": 1597
+        },
+        {
+          "call": "prime_fib(8)",
+          "expected": 28657
+        },
+        {
+          "call": "prime_fib(9)",
+          "expected": 514229
+        },
+        {
+          "call": "prime_fib(10)",
+          "expected": 433494437
+        }
+      ]
+    },
+    "hef_cpp_045_triangle_area.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/45",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "triangle_area",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "triangle_area(5, 3)",
+          "expected": 7.5,
+          "abs_tol": 0.0001
+        },
+        {
+          "call": "triangle_area(2, 2)",
+          "expected": 2.0,
+          "abs_tol": 0.0001
+        },
+        {
+          "call": "triangle_area(10, 8)",
+          "expected": 40.0,
+          "abs_tol": 0.0001
+        }
+      ]
+    },
+    "hef_cpp_063_fibfib.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/63",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "fibfib",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "fibfib(2)",
+          "expected": 1
+        },
+        {
+          "call": "fibfib(1)",
+          "expected": 0
+        },
+        {
+          "call": "fibfib(5)",
+          "expected": 4
+        },
+        {
+          "call": "fibfib(8)",
+          "expected": 24
+        },
+        {
+          "call": "fibfib(10)",
+          "expected": 81
+        },
+        {
+          "call": "fibfib(12)",
+          "expected": 274
+        },
+        {
+          "call": "fibfib(14)",
+          "expected": 927
+        }
+      ]
+    },
+    "hef_cpp_066_digitSum.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/66",
+        "bug_type": "function misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "digitSum",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "digitSum(\"\")",
+          "expected": 0
+        },
+        {
+          "call": "digitSum(\"abAB\")",
+          "expected": 131
+        },
+        {
+          "call": "digitSum(\"abcCd\")",
+          "expected": 67
+        },
+        {
+          "call": "digitSum(\"helloE\")",
+          "expected": 69
+        },
+        {
+          "call": "digitSum(\"woArBld\")",
+          "expected": 131
+        },
+        {
+          "call": "digitSum(\"aAaaaXa\")",
+          "expected": 153
+        },
+        {
+          "call": "digitSum(\" How are yOu?\")",
+          "expected": 151
+        },
+        {
+          "call": "digitSum(\"You arE Very Smart\")",
+          "expected": 327
+        }
+      ]
+    },
+    "hef_cpp_071_triangle_area.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/71",
+        "bug_type": "missing logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "triangle_area",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "triangle_area(3, 4, 5)",
+          "expected": 6.0,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(1, 2, 10)",
+          "expected": -1.0,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(4, 8, 5)",
+          "expected": 8.18,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(2, 2, 2)",
+          "expected": 1.73,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(1, 2, 3)",
+          "expected": -1.0,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(10, 5, 7)",
+          "expected": 16.25,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(2, 6, 3)",
+          "expected": -1.0,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(1, 1, 1)",
+          "expected": 0.43,
+          "abs_tol": 0.01
+        },
+        {
+          "call": "triangle_area(2, 2, 10)",
+          "expected": -1.0,
+          "abs_tol": 0.01
+        }
+      ]
+    },
+    "hef_cpp_072_will_it_fly.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/72",
+        "bug_type": "operator misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "will_it_fly",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "will_it_fly({3, 2, 3}, 9)",
+          "expected": true
+        },
+        {
+          "call": "will_it_fly({1, 2}, 5)",
+          "expected": false
+        },
+        {
+          "call": "will_it_fly({3}, 5)",
+          "expected": true
+        },
+        {
+          "call": "will_it_fly({3, 2, 3}, 1)",
+          "expected": false
+        },
+        {
+          "call": "will_it_fly({1, 2, 3}, 6)",
+          "expected": false
+        },
+        {
+          "call": "will_it_fly({5}, 5)",
+          "expected": true
+        }
+      ]
+    },
+    "hef_cpp_075_is_multiply_prime.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/75",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "is_multiply_prime",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "is_multiply_prime(5)",
+          "expected": false
+        },
+        {
+          "call": "is_multiply_prime(30)",
+          "expected": true
+        },
+        {
+          "call": "is_multiply_prime(8)",
+          "expected": true
+        },
+        {
+          "call": "is_multiply_prime(10)",
+          "expected": false
+        },
+        {
+          "call": "is_multiply_prime(125)",
+          "expected": true
+        },
+        {
+          "call": "is_multiply_prime(3 * 5 * 7)",
+          "expected": true
+        },
+        {
+          "call": "is_multiply_prime(3 * 6 * 7)",
+          "expected": false
+        },
+        {
+          "call": "is_multiply_prime(9 * 9 * 9)",
+          "expected": false
+        },
+        {
+          "call": "is_multiply_prime(11 * 9 * 9)",
+          "expected": false
+        },
+        {
+          "call": "is_multiply_prime(11 * 13 * 7)",
+          "expected": true
+        }
+      ]
+    },
+    "hef_cpp_080_is_happy.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/80",
+        "bug_type": "operator misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "is_happy",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "is_happy(\"a\")",
+          "expected": false
+        },
+        {
+          "call": "is_happy(\"aa\")",
+          "expected": false
+        },
+        {
+          "call": "is_happy(\"abcd\")",
+          "expected": true
+        },
+        {
+          "call": "is_happy(\"aabb\")",
+          "expected": false
+        },
+        {
+          "call": "is_happy(\"adb\")",
+          "expected": true
+        },
+        {
+          "call": "is_happy(\"xyy\")",
+          "expected": false
+        },
+        {
+          "call": "is_happy(\"iopaxpoi\")",
+          "expected": true
+        },
+        {
+          "call": "is_happy(\"iopaxioi\")",
+          "expected": false
+        }
+      ]
+    },
+    "hef_cpp_087_get_row.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/87",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "get_row",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "get_row({\n        {1,2,3,4,5,6},\n        {1,2,3,4,1,6},\n        {1,2,3,4,5,1}}, 1)",
+          "expected": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              4
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "call": "get_row({\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6}}, 2)",
+          "expected": [
+            [
+              0,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              3,
+              1
+            ],
+            [
+              4,
+              1
+            ],
+            [
+              5,
+              1
+            ]
+          ]
+        },
+        {
+          "call": "get_row({\n        {1,2,3,4,5,6},\n        {1,2,3,4,5,6},\n        {1,1,3,4,5,6},\n        {1,2,1,4,5,6},\n        {1,2,3,1,5,6},\n        {1,2,3,4,1,6},\n        {1,2,3,4,5,1}\n    }, 1)",
+          "expected": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              3,
+              2
+            ],
+            [
+              3,
+              0
+            ],
+            [
+              4,
+              3
+            ],
+            [
+              4,
+              0
+            ],
+            [
+              5,
+              4
+            ],
+            [
+              5,
+              0
+            ],
+            [
+              6,
+              5
+            ],
+            [
+              6,
+              0
+            ]
+          ]
+        },
+        {
+          "call": "get_row({}, 1)",
+          "expected": []
+        },
+        {
+          "call": "get_row({{1}}, 2)",
+          "expected": []
+        },
+        {
+          "call": "get_row({{}, {1}, {1, 2, 3}}, 3)",
+          "expected": [
+            [
+              2,
+              2
+            ]
+          ]
+        }
+      ]
+    },
+    "hef_cpp_091_is_bored.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/91",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "is_bored",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "is_bored(\"Hello world\")",
+          "expected": 0
+        },
+        {
+          "call": "is_bored(\"Is the sky blue?\")",
+          "expected": 0
+        },
+        {
+          "call": "is_bored(\"I love It !\")",
+          "expected": 1
+        },
+        {
+          "call": "is_bored(\"bIt\")",
+          "expected": 0
+        },
+        {
+          "call": "is_bored(\"I feel good today. I will be productive. will kill It\")",
+          "expected": 2
+        },
+        {
+          "call": "is_bored(\"You and I are going for a walk\")",
+          "expected": 0
+        }
+      ]
+    },
+    "hef_cpp_106_f.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/106",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "f",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "f(5)",
+          "expected": [
+            1,
+            2,
+            6,
+            24,
+            15
+          ]
+        },
+        {
+          "call": "f(7)",
+          "expected": [
+            1,
+            2,
+            6,
+            24,
+            15,
+            720,
+            28
+          ]
+        },
+        {
+          "call": "f(1)",
+          "expected": [
+            1
+          ]
+        },
+        {
+          "call": "f(3)",
+          "expected": [
+            1,
+            2,
+            6
+          ]
+        }
+      ]
+    },
+    "hef_cpp_118_get_closest_vowel.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/118",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "get_closest_vowel",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "get_closest_vowel(\"yogurt\")",
+          "expected": "u"
+        },
+        {
+          "call": "get_closest_vowel(\"full\")",
+          "expected": "u"
+        },
+        {
+          "call": "get_closest_vowel(\"easy\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"eAsy\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"ali\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"bad\")",
+          "expected": "a"
+        },
+        {
+          "call": "get_closest_vowel(\"most\")",
+          "expected": "o"
+        },
+        {
+          "call": "get_closest_vowel(\"ab\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"ba\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"quick\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"anime\")",
+          "expected": "i"
+        },
+        {
+          "call": "get_closest_vowel(\"Asia\")",
+          "expected": ""
+        },
+        {
+          "call": "get_closest_vowel(\"Above\")",
+          "expected": "o"
+        }
+      ]
+    },
+    "hef_cpp_123_get_odd_collatz.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/123",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "get_odd_collatz",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "get_odd_collatz(14)",
+          "expected": [
+            1,
+            5,
+            7,
+            11,
+            13,
+            17
+          ]
+        },
+        {
+          "call": "get_odd_collatz(5)",
+          "expected": [
+            1,
+            5
+          ]
+        },
+        {
+          "call": "get_odd_collatz(12)",
+          "expected": [
+            1,
+            3,
+            5
+          ]
+        },
+        {
+          "call": "get_odd_collatz(1)",
+          "expected": [
+            1
+          ]
+        }
+      ]
+    },
+    "hef_cpp_131_digits.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/131",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "digits",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "digits(5)",
+          "expected": 5
+        },
+        {
+          "call": "digits(54)",
+          "expected": 5
+        },
+        {
+          "call": "digits(120)",
+          "expected": 1
+        },
+        {
+          "call": "digits(5014)",
+          "expected": 5
+        },
+        {
+          "call": "digits(98765)",
+          "expected": 315
+        },
+        {
+          "call": "digits(5576543)",
+          "expected": 2625
+        },
+        {
+          "call": "digits(2468)",
+          "expected": 0
+        }
+      ]
+    },
+    "hef_cpp_138_is_equal_to_sum_even.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/138",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "is_equal_to_sum_even",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "is_equal_to_sum_even(4)",
+          "expected": false
+        },
+        {
+          "call": "is_equal_to_sum_even(6)",
+          "expected": false
+        },
+        {
+          "call": "is_equal_to_sum_even(8)",
+          "expected": true
+        },
+        {
+          "call": "is_equal_to_sum_even(10)",
+          "expected": true
+        },
+        {
+          "call": "is_equal_to_sum_even(11)",
+          "expected": false
+        },
+        {
+          "call": "is_equal_to_sum_even(12)",
+          "expected": true
+        },
+        {
+          "call": "is_equal_to_sum_even(13)",
+          "expected": false
+        },
+        {
+          "call": "is_equal_to_sum_even(16)",
+          "expected": true
+        }
+      ]
+    },
+    "hef_cpp_140_fix_spaces.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/140",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "fix_spaces",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "fix_spaces(\"Example\")",
+          "expected": "Example"
+        },
+        {
+          "call": "fix_spaces(\"Mudasir Hanif \")",
+          "expected": "Mudasir_Hanif_"
+        },
+        {
+          "call": "fix_spaces(\"Yellow Yellow  Dirty  Fellow\")",
+          "expected": "Yellow_Yellow__Dirty__Fellow"
+        },
+        {
+          "call": "fix_spaces(\"Exa   mple\")",
+          "expected": "Exa-mple"
+        },
+        {
+          "call": "fix_spaces(\"   Exa 1 2 2 mple\")",
+          "expected": "-Exa_1_2_2_mple"
+        }
+      ]
+    },
+    "hef_cpp_152_compare.cpp": {
+      "category": "validated",
+      "source": {
+        "task_id": "CPP/152",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "compare",
+      "kind": "cpp_cases",
+      "cases": [
+        {
+          "call": "compare({1,2,3,4,5,1},{1,2,3,4,2,-2})",
+          "expected": [
+            0,
+            0,
+            0,
+            0,
+            3,
+            3
+          ]
+        },
+        {
+          "call": "compare({0,5,0,0,0,4},{4,1,1,0,0,-2})",
+          "expected": [
+            4,
+            4,
+            1,
+            0,
+            0,
+            6
+          ]
+        },
+        {
+          "call": "compare({1,2,3,4,5,1},{1,2,3,4,2,-2})",
+          "expected": [
+            0,
+            0,
+            0,
+            0,
+            3,
+            3
+          ]
+        },
+        {
+          "call": "compare({0,0,0,0,0,0},{0,0,0,0,0,0})",
+          "expected": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "call": "compare({1,2,3},{-1,-2,-3})",
+          "expected": [
+            2,
+            4,
+            6
+          ]
+        },
+        {
+          "call": "compare({1,2,3,5},{-1,2,3,4})",
+          "expected": [
+            2,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    "hef_py_002_truncate_number.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/2",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "truncate_number",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[3.5]",
+          "return": "0.5"
+        },
+        {
+          "args": "[1.33]",
+          "return": "0.33",
+          "abs_tol": 1e-06
+        },
+        {
+          "args": "[123.456]",
+          "return": "0.456",
+          "abs_tol": 1e-06
+        }
+      ]
+    },
+    "hef_py_007_filter_by_substring.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/7",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "filter_by_substring",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[], 'john']",
+          "return": "[]"
+        },
+        {
+          "args": "[['xxx', 'asd', 'xxy', 'john doe', 'xxxAAA', 'xxx'], 'xxx']",
+          "return": "['xxx', 'xxxAAA', 'xxx']"
+        },
+        {
+          "args": "[['xxx', 'asd', 'aaaxxy', 'john doe', 'xxxAAA', 'xxx'], 'xx']",
+          "return": "['xxx', 'aaaxxy', 'xxxAAA', 'xxx']"
+        },
+        {
+          "args": "[['grunt', 'trumpet', 'prune', 'gruesome'], 'run']",
+          "return": "['grunt', 'prune']"
+        }
+      ]
+    },
+    "hef_py_010_make_palindrome.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/10",
+        "bug_type": "missing logic",
+        "failure_symptoms": "stackoverflow"
+      },
+      "function": "make_palindrome",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['']",
+          "return": "''"
+        },
+        {
+          "args": "['x']",
+          "return": "'x'"
+        },
+        {
+          "args": "['xyz']",
+          "return": "'xyzyx'"
+        },
+        {
+          "args": "['xyx']",
+          "return": "'xyx'"
+        },
+        {
+          "args": "['jerry']",
+          "return": "'jerryrrej'"
+        }
+      ]
+    },
+    "hef_py_014_all_prefixes.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/14",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "all_prefixes",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['']",
+          "return": "[]"
+        },
+        {
+          "args": "['asdfgh']",
+          "return": "['a', 'as', 'asd', 'asdf', 'asdfg', 'asdfgh']"
+        },
+        {
+          "args": "['WWW']",
+          "return": "['W', 'WW', 'WWW']"
+        }
+      ]
+    },
+    "hef_py_022_filter_integers.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/22",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "filter_integers",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[]]",
+          "return": "[]"
+        },
+        {
+          "args": "[[4, {}, [], 23.2, 9, 'adasd']]",
+          "return": "[4, 9]"
+        },
+        {
+          "args": "[[3, 'c', 3, 3, 'a', 'b']]",
+          "return": "[3, 3, 3]"
+        }
+      ]
+    },
+    "hef_py_027_flip_case.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/27",
+        "bug_type": "function misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "flip_case",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['']",
+          "return": "''"
+        },
+        {
+          "args": "['Hello!']",
+          "return": "'hELLO!'"
+        },
+        {
+          "args": "['These violent delights have violent ends']",
+          "return": "'tHESE VIOLENT DELIGHTS HAVE VIOLENT ENDS'"
+        }
+      ]
+    },
+    "hef_py_042_incr_list.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/42",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "incr_list",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[]]",
+          "return": "[]"
+        },
+        {
+          "args": "[[3, 2, 1]]",
+          "return": "[4, 3, 2]"
+        },
+        {
+          "args": "[[5, 2, 5, 2, 3, 3, 9, 0, 123]]",
+          "return": "[6, 3, 6, 3, 4, 4, 10, 1, 124]"
+        }
+      ]
+    },
+    "hef_py_043_pairs_sum_to_zero.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/43",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "pairs_sum_to_zero",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[1, 3, 5, 0]]",
+          "return": "False"
+        },
+        {
+          "args": "[[1, 3, -2, 1]]",
+          "return": "False"
+        },
+        {
+          "args": "[[1, 2, 3, 7]]",
+          "return": "False"
+        },
+        {
+          "args": "[[2, 4, -5, 3, 5, 7]]",
+          "return": "True"
+        },
+        {
+          "args": "[[1]]",
+          "return": "False"
+        },
+        {
+          "args": "[[-3, 9, -1, 3, 2, 30]]",
+          "return": "True"
+        },
+        {
+          "args": "[[-3, 9, -1, 3, 2, 31]]",
+          "return": "True"
+        },
+        {
+          "args": "[[-3, 9, -1, 4, 2, 30]]",
+          "return": "False"
+        },
+        {
+          "args": "[[-3, 9, -1, 4, 2, 31]]",
+          "return": "False"
+        }
+      ]
+    },
+    "hef_py_048_is_palindrome.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/48",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "is_palindrome",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['']",
+          "return": "True"
+        },
+        {
+          "args": "['aba']",
+          "return": "True"
+        },
+        {
+          "args": "['aaaaa']",
+          "return": "True"
+        },
+        {
+          "args": "['zbcd']",
+          "return": "False"
+        },
+        {
+          "args": "['xywyx']",
+          "return": "True"
+        },
+        {
+          "args": "['xywyz']",
+          "return": "False"
+        },
+        {
+          "args": "['xywzx']",
+          "return": "False"
+        }
+      ]
+    },
+    "hef_py_065_circular_shift.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/65",
+        "bug_type": "variable misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "circular_shift",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[100, 2]",
+          "return": "'001'"
+        },
+        {
+          "args": "[12, 2]",
+          "return": "'12'"
+        },
+        {
+          "args": "[97, 8]",
+          "return": "'79'"
+        },
+        {
+          "args": "[12, 1]",
+          "return": "'21'"
+        },
+        {
+          "args": "[11, 101]",
+          "return": "'11'"
+        }
+      ]
+    },
+    "hef_py_067_fruit_distribution.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/67",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "fruit_distribution",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['5 apples and 6 oranges', 19]",
+          "return": "8"
+        },
+        {
+          "args": "['5 apples and 6 oranges', 21]",
+          "return": "10"
+        },
+        {
+          "args": "['0 apples and 1 oranges', 3]",
+          "return": "2"
+        },
+        {
+          "args": "['1 apples and 0 oranges', 3]",
+          "return": "2"
+        },
+        {
+          "args": "['2 apples and 3 oranges', 100]",
+          "return": "95"
+        },
+        {
+          "args": "['2 apples and 3 oranges', 5]",
+          "return": "0"
+        },
+        {
+          "args": "['1 apples and 100 oranges', 120]",
+          "return": "19"
+        }
+      ]
+    },
+    "hef_py_113_odd_count.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/113",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "odd_count",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[['1234567']]",
+          "return": "['the number of odd elements 4n the str4ng 4 of the 4nput.']"
+        },
+        {
+          "args": "[['3', '11111111']]",
+          "return": "['the number of odd elements 1n the str1ng 1 of the 1nput.', 'the number of odd elements 8n the str8ng 8 of the 8nput.']"
+        },
+        {
+          "args": "[['271', '137', '314']]",
+          "return": "['the number of odd elements 2n the str2ng 2 of the 2nput.', 'the number of odd elements 3n the str3ng 3 of the 3nput.', 'the number of odd elements 2n the str2ng 2 of the 2nput.']"
+        }
+      ]
+    },
+    "hef_py_114_minSubArraySum.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/114",
+        "bug_type": "function misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "minSubArraySum",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[2, 3, 4, 1, 2, 4]]",
+          "return": "1"
+        },
+        {
+          "args": "[[-1, -2, -3]]",
+          "return": "-6"
+        },
+        {
+          "args": "[[-1, -2, -3, 2, -10]]",
+          "return": "-14"
+        },
+        {
+          "args": "[[-9999999999999999]]",
+          "return": "-9999999999999999"
+        },
+        {
+          "args": "[[0, 10, 20, 1000000]]",
+          "return": "0"
+        },
+        {
+          "args": "[[-1, -2, -3, 10, -5]]",
+          "return": "-6"
+        },
+        {
+          "args": "[[100, -1, -2, -3, 10, -5]]",
+          "return": "-6"
+        },
+        {
+          "args": "[[10, 11, 13, 8, 3, 4]]",
+          "return": "3"
+        },
+        {
+          "args": "[[100, -33, 32, -1, 0, -2]]",
+          "return": "-33"
+        },
+        {
+          "args": "[[-10]]",
+          "return": "-10"
+        },
+        {
+          "args": "[[7]]",
+          "return": "7"
+        },
+        {
+          "args": "[[1, -1]]",
+          "return": "-1"
+        }
+      ]
+    },
+    "hef_py_118_get_closest_vowel.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/118",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "get_closest_vowel",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['yogurt']",
+          "return": "'u'"
+        },
+        {
+          "args": "['full']",
+          "return": "'u'"
+        },
+        {
+          "args": "['easy']",
+          "return": "''"
+        },
+        {
+          "args": "['eAsy']",
+          "return": "''"
+        },
+        {
+          "args": "['ali']",
+          "return": "''"
+        },
+        {
+          "args": "['bad']",
+          "return": "'a'"
+        },
+        {
+          "args": "['most']",
+          "return": "'o'"
+        },
+        {
+          "args": "['ab']",
+          "return": "''"
+        },
+        {
+          "args": "['ba']",
+          "return": "''"
+        },
+        {
+          "args": "['quick']",
+          "return": "''"
+        },
+        {
+          "args": "['anime']",
+          "return": "'i'"
+        },
+        {
+          "args": "['Asia']",
+          "return": "''"
+        },
+        {
+          "args": "['Above']",
+          "return": "'o'"
+        }
+      ]
+    },
+    "hef_py_119_match_parens.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/119",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "match_parens",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[['()(', ')']]",
+          "return": "'Yes'"
+        },
+        {
+          "args": "[[')', ')']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[['(()(())', '())())']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[[')())', '(()()(']]",
+          "return": "'Yes'"
+        },
+        {
+          "args": "[['(())))', '(()())((']]",
+          "return": "'Yes'"
+        },
+        {
+          "args": "[['()', '())']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[['(()(', '()))()']]",
+          "return": "'Yes'"
+        },
+        {
+          "args": "[['((((', '((())']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[[')(()', '(()(']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[[')(', ')(']]",
+          "return": "'No'"
+        },
+        {
+          "args": "[['(', ')']]",
+          "return": "'Yes'"
+        },
+        {
+          "args": "[[')', '(']]",
+          "return": "'Yes'"
+        }
+      ]
+    },
+    "hef_py_120_maximum.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/120",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "maximum",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[-3, -4, 5], 3]",
+          "return": "[-4, -3, 5]"
+        },
+        {
+          "args": "[[4, -4, 4], 2]",
+          "return": "[4, 4]"
+        },
+        {
+          "args": "[[-3, 2, 1, 2, -1, -2, 1], 1]",
+          "return": "[2]"
+        },
+        {
+          "args": "[[123, -123, 20, 0, 1, 2, -3], 3]",
+          "return": "[2, 20, 123]"
+        },
+        {
+          "args": "[[-123, 20, 0, 1, 2, -3], 4]",
+          "return": "[0, 1, 2, 20]"
+        },
+        {
+          "args": "[[5, 15, 0, 3, -13, -8, 0], 7]",
+          "return": "[-13, -8, 0, 0, 3, 5, 15]"
+        },
+        {
+          "args": "[[-1, 0, 2, 5, 3, -10], 2]",
+          "return": "[3, 5]"
+        },
+        {
+          "args": "[[1, 0, 5, -7], 1]",
+          "return": "[5]"
+        },
+        {
+          "args": "[[4, -4], 2]",
+          "return": "[-4, 4]"
+        },
+        {
+          "args": "[[-10, 10], 2]",
+          "return": "[-10, 10]"
+        },
+        {
+          "args": "[[1, 2, 3, -23, 243, -400, 0], 0]",
+          "return": "[]"
+        }
+      ]
+    },
+    "hef_py_123_get_odd_collatz.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/123",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "get_odd_collatz",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[14]",
+          "return": "[1, 5, 7, 11, 13, 17]"
+        },
+        {
+          "args": "[5]",
+          "return": "[1, 5]"
+        },
+        {
+          "args": "[12]",
+          "return": "[1, 3, 5]"
+        },
+        {
+          "args": "[1]",
+          "return": "[1]"
+        }
+      ]
+    },
+    "hef_py_131_digits.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/131",
+        "bug_type": "excess logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "digits",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[5]",
+          "return": "5"
+        },
+        {
+          "args": "[54]",
+          "return": "5"
+        },
+        {
+          "args": "[120]",
+          "return": "1"
+        },
+        {
+          "args": "[5014]",
+          "return": "5"
+        },
+        {
+          "args": "[98765]",
+          "return": "315"
+        },
+        {
+          "args": "[5576543]",
+          "return": "2625"
+        },
+        {
+          "args": "[2468]",
+          "return": "0"
+        }
+      ]
+    },
+    "hef_py_151_double_the_difference.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/151",
+        "bug_type": "missing logic",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "double_the_difference",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "[[]]",
+          "return": "0"
+        },
+        {
+          "args": "[[5, 4]]",
+          "return": "25"
+        },
+        {
+          "args": "[[0.1, 0.2, 0.3]]",
+          "return": "0"
+        },
+        {
+          "args": "[[-10, -20, -30]]",
+          "return": "0"
+        },
+        {
+          "args": "[[-1, -2, 8]]",
+          "return": "0"
+        },
+        {
+          "args": "[[0.2, 3, 5]]",
+          "return": "34"
+        },
+        {
+          "args": "[[-99, -97, -95, -93, -91, -89, -87, -85, -83, -81, -79, -77, -75, -73, -71, -69, -67, -65, -63, -61, -59, -57, -55, -53, -51, -49, -47, -45, -43, -41, -39, -37, -35, -33, -31, -29, -27, -25, -23, -21, -19, -17, -15, -13, -11, -9, -7, -5, -3, -1, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 89, 91, 93, 95, 97, 99]]",
+          "return": "166650"
+        }
+      ]
+    },
+    "hef_py_154_cycpattern_check.py": {
+      "category": "validated",
+      "source": {
+        "task_id": "Python/154",
+        "bug_type": "value misuse",
+        "failure_symptoms": "incorrect output"
+      },
+      "function": "cycpattern_check",
+      "kind": "python_cases",
+      "compare": "python_eq",
+      "check_args_unchanged": false,
+      "cases": [
+        {
+          "args": "['xyzw', 'xyw']",
+          "return": "False"
+        },
+        {
+          "args": "['yello', 'ell']",
+          "return": "True"
+        },
+        {
+          "args": "['whattup', 'ptut']",
+          "return": "False"
+        },
+        {
+          "args": "['efef', 'fee']",
+          "return": "True"
+        },
+        {
+          "args": "['abab', 'aabb']",
+          "return": "False"
+        },
+        {
+          "args": "['winemtt', 'tinem']",
+          "return": "True"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Benchmark programs, hidden validation specs and test fixtures are hashed and
+# compared byte-for-byte (suite hash, manifest hash, the restored py_syntax.py
+# SHA-256). Keep LF line endings on every platform, regardless of
+# core.autocrlf, so a Windows checkout has the same bytes as a Linux one.
+data/benchmarks/** text eol=lf
+data/validation/** text eol=lf
+tests/fixtures/** text eol=lf

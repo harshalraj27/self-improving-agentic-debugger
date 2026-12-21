@@ -4,9 +4,21 @@ pydantic
 docker
 requests
 chromadb
+# chromadb pulls in OpenTelemetry. With opentelemetry-api 1.46.0, recent FastAPI
+# releases (seen with 0.165.1) raise TypeError on every request because 1.46
+# made get_logger()'s arguments keyword-only. Remove this cap once FastAPI
+# supports 1.46+.
+opentelemetry-api<1.46
 sentence-transformers
+# agent/llm_agent.py imports `from ollama import Client` and reads typed
+# response attributes (response.message, prompt_eval_count, eval_count),
+# which the ollama Python client provides from 0.4.0 onwards.
+ollama>=0.4.0
 matplotlib
 torch
 transformers
+# train/fine_tune.py loads the model with device_map="auto", which transformers
+# refuses to do unless accelerate is installed.
+accelerate
 datasets
 peft

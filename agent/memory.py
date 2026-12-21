@@ -11,13 +11,17 @@ from sentence_transformers import SentenceTransformer
 
 logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
 
+# Persistent store used by the CLI and the API. The evaluation suite passes its
+# own fresh path so earlier runs cannot leak fixes into a new evaluation.
+DEFAULT_MEMORY_PATH: Final[str] = "data/chroma_db"
+
 
 class DebuggingMemory:
     _COLLECTION_NAME: Final[str] = "debugging_trajectories"
     _EMBEDDING_MODEL: Final[str] = "all-MiniLM-L6-v2"
     _MAX_QUERY_DISTANCE: Final[float] = 0.55
 
-    def __init__(self, storage_path: str = "data/chroma_db") -> None:
+    def __init__(self, storage_path: str = DEFAULT_MEMORY_PATH) -> None:
         db_path = Path(storage_path)
         db_path.mkdir(parents=True, exist_ok=True)
 
